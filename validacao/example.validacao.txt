@@ -1,0 +1,25 @@
+VALIDAÇÃO — example.ifc
+==============================================================
+schema IFC2X3 · unidade MILLIMETRE (escala 0.001) · 2 pavimento(s)
+
+O QUE EXISTE NO MODELO
+   IfcBeam                   43
+   IfcColumn                 42
+   IfcWall                   17
+   IfcSlab                    9
+
+O QUE O MOTOR LEU
+   paredes: 17 de 17 (100%)
+   área: 181.3 m² · blocos: 2770 · vãos: 0
+   vergas: 0 · contravergas: 0
+   espessuras: {15: 13, 16: 1, 18: 2, 17: 1}
+   alturas: [1.0, 1.9, 3.0, 3.2]
+
+POR TIPO DE PAREDE
+   Parede 15 cm                                    17p     181.3 m² esp 15.0 (material)
+
+ALERTAS — o que o motor não conseguiu tratar
+   ! 17x material 'Concrete, Cast-in-Place gray' não é alvenaria: composição de bloco não se aplica
+
+ORÇAMENTO
+   custo direto R$ 35,798.01 · com BDI R$ 44,747.51 · 3 itens

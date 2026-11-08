@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# caches e bancos locais
+*.db
+*.db-wal
+*.db-shm
+precos_cache.db
+
+# saídas geradas pelo motor
+execucao/
+logs/
+*.log
+orcamento.html
+projeto3.html
+orcamento.json
+projeto3.json
+orcamento*.pdf
+planta.svg
+planta.png
+planta_view.html
+casa_3d.html
+casa_3d.png
+malha.json
+servico/*.pdf
+servico/*.png
+servico/server.log
+
+# modelos grandes: ficam fora do repositório, os pequenos entram
+validacao/engenhabim/*.ifc
+validacao/engenhabim/variantes/
+validacao/school_str.ifc
+validacao/vivienda/variantes/
+!validacao/engenhabim/engenhaBIM-EST-001.ifc
+
+# segredos
+.env
+.env.*
+!.env.example
+*.pem
+*.key

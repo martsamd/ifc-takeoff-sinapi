@@ -1,0 +1,17 @@
+{
+  "obra": "Casa Tipos — ficha de teste",
+  "paredes": {
+    "Alvenaria 14 externa": {
+      "bloco": "14x19x29",
+      "chapisco": 1,
+      "massa": 2,
+      "gesso": false
+    },
+    "Alvenaria 9 interna": {
+      "bloco": "9x19x29",
+      "chapisco": 2,
+      "massa": 1,
+      "gesso": true
+    }
+  }
+}

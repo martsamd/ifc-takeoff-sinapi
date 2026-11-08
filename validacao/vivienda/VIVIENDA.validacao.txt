@@ -1,0 +1,47 @@
+VALIDAÇÃO — VIVIENDA.ifc
+==============================================================
+schema IFC2X3 · unidade METRE (escala 1.0) · 12 pavimento(s)
+
+O QUE EXISTE NO MODELO
+   IfcWall                  107
+   IfcMember                 86
+   IfcOpeningElement         49
+   IfcSlab                   39
+   IfcPlate                  26
+   IfcWindow                 25
+   IfcDoor                   12
+   IfcCurtainWall             8
+   IfcCovering                3
+   IfcStair                   1
+
+O QUE O MOTOR LEU
+   paredes: 107 de 107 (100%)
+   área: 585.3 m² · blocos: 7240 · vãos: 48
+   vergas: 26 · contravergas: 21
+   espessuras: {35: 2, 20: 55, 24: 2, 21: 2, 22: 2, 37: 1, 2: 7, 1: 19, 10: 14, 3: 1, 42: 1, 23: 1}
+   alturas: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.9, 1.0, 1.2, 1.4, 1.5, 1.6, 2.5, 2.6, 2.8, 3.0, 3.5, 3.8, 4.0]
+
+POR TIPO DE PAREDE
+   Parede 20 cm                                    60p     463.9 m² esp 20.0 (geometria)
+   Parede 10 cm                                    14p      55.8 m² esp 10.0 (material)
+   Parede 2 cm                                      7p      20.7 m² esp 2.4 (geometria)
+   Parede 22 cm                                     2p      11.6 m² esp 21.5 (geometria)
+   Parede 1 cm                                     16p      11.4 m² esp 1.0 (material)
+   Parede 21 cm                                     1p       7.9 m² esp 21.1 (geometria)
+   Parede 35 cm                                     2p       6.3 m² esp 35.0 (material)
+   Parede 24 cm                                     1p       4.2 m² esp 23.7 (geometria)
+   Parede 37 cm                                     1p       2.2 m² esp 36.6 (geometria)
+   Parede sem tipo                                  3p       1.2 m² esp None (indefinida)
+
+ALERTAS — o que o motor não conseguiu tratar
+   ! 62x material 'Concrete - Cast In Situ' não é alvenaria: composição de bloco não se aplica
+   ! 3x dimensões fora do plausível
+   ! 7x parede de 2 cm: camada de acabamento, não alvenaria
+   ! 19x parede de 1 cm: camada de acabamento, não alvenaria
+   ! 1x parede de 3 cm: camada de acabamento, não alvenaria
+
+ORÇAMENTO
+   custo direto R$ 98,916.73 · com BDI R$ 123,645.91 · 27 itens
+   pendente: Parede 2 cm - 20.7 m2 de revestimento modelado como parede: nao orcado como alvenaria
+   pendente: Parede 1 cm - 11.4 m2 de revestimento modelado como parede: nao orcado como alvenaria
+   pendente: ESTRUTURA NAO ORCADA: 39 elemento(s) de concreto (lajes/vigas/pilares) sem quantidade no IFC — medir antes de fechar o preco

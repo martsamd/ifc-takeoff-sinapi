@@ -1,0 +1,33 @@
+{
+  "etapas": {
+    "Alvenaria": 74212.18999999999,
+    "Revestimento": 76758.58,
+    "Vergas": 5420.76,
+    "Estrutura": 137419.36,
+    "Piso": 23041.39,
+    "Regularizacao": 3227.08,
+    "Forro": 18659.85,
+    "Esquadria": 23269.34
+  },
+  "direto": 362008.55,
+  "total": 452510.69,
+  "areas": {
+    "piso": 331.00323190629763,
+    "regularizacao_m3": 4.68,
+    "forro": 284.45,
+    "vidro": 40.39,
+    "forros_n": 17,
+    "placas_n": 30
+  },
+  "pendentes": [
+    "confira o piso 'Eliane Aries PO 100X100': 'PO' sugere porcelanato e foi precificado como ceramica esmaltada (quase metade do preco)",
+    "confira o piso 'Eliane Materia Areia PO 80X80': 'PO' sugere porcelanato e foi precificado como ceramica esmaltada (quase metade do preco)",
+    "cortina 'Parede cortina:Braise madeira EXT:794260' sem painel de vidro (brise/painel): estrutura sem composicao na tabela",
+    "cortina 'Parede cortina:Braise madeira EXT:794596' sem painel de vidro (brise/painel): estrutura sem composicao na tabela",
+    "cortina 'Parede cortina:Braise madeira EXT:795344' sem painel de vidro (brise/painel): estrutura sem composicao na tabela",
+    "cortina 'Parede cortina:Braise madeira EXT:795603' sem painel de vidro (brise/painel): estrutura sem composicao na tabela",
+    "cortina 'Parede cortina:Braise madeira EXT:795830' sem painel de vidro (brise/painel): estrutura sem composicao na tabela",
+    "laje com acabamento 'Deck de madeira' sem composicao mapeada",
+    "piso esmaltada 80x80 precificado como 60x60 (placa fora da tabela SINAPI)"
+  ]
+}

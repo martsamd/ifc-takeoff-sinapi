@@ -1,0 +1,261 @@
+"""
+ficha.py — Lê do IFC o que a geometria carrega e pede só o que ela não carrega.
+
+Regra de ouro: nada de adivinhar o que o modelo diz.
+
+  DO IFC                            DA FICHA (memorial)
+  ---------------------------------  ------------------------------------------
+  tipo de parede (IfcWallType)       acabamento: chapisco/massa por face
+  espessura (camada de material)     gesso sim/não
+  área de cada parede                bloco, quando a espessura não decide
+  vãos (IfcOpeningElement)           cara de parede: interna/externa
+  porta e janela (largura/altura)
+
+Uma parede de 14 cm implica bloco 14x19x29 — isso é regra de mercado, não
+invenção. Mas se o modelo diz 12,5 cm (drywall) ou 19 cm, a regra acompanha.
+Se o modelo não diz nada, a ficha decide e a origem fica registrada como
+"ficha", nunca como "modelo".
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import ifcopenshell
+import numpy as _np
+
+from unidades import escala_do_ifc
+
+# espessura (cm) -> bloco cerâmico correspondente
+BLOCO_POR_ESPESSURA = {9: "9x19x29", 14: "14x19x29", 19: "19x19x39"}
+
+PADRAO_ACABAMENTO = {
+    "chapisco": 2,      # faces com chapisco
+    "massa": 2,         # faces com massa única / reboco
+    "gesso": False,     # gesso liso na face interna
+}
+
+
+@dataclass
+class Grupo:
+    """Um tipo de parede do projeto — é a unidade de orçamento e de ficha."""
+    nome: str
+    paredes: int = 0
+    area_bruta: float = 0.0
+    area_vaos: float = 0.0
+    espessura_cm: float | None = None
+    origem_espessura: str = "indefinida"     # material | geometria | ficha
+    unidade: str = "METRE"                   # unidade declarada no arquivo
+    bloco: str = ""
+    vaos_detectados: int = 0
+    vaos_presumidos: int = 0
+    vaos: list = field(default_factory=list)      # medidas reais do modelo
+    acabamento: dict = field(default_factory=lambda: dict(PADRAO_ACABAMENTO))
+
+    @property
+    def area_liquida(self) -> float:
+        return max(self.area_bruta - self.area_vaos, 0.0)
+
+
+def _espessura_da_parede(w, escala: float = 1.0) -> float | None:
+    """Camada de material, em cm. É a fonte mais confiável quando existe."""
+    for rel in getattr(w, "HasAssociations", []) or []:
+        mat = getattr(rel, "RelatingMaterial", None)
+        if mat is None:
+            continue
+        if mat.is_a("IfcMaterialLayerSetUsage"):
+            mat = mat.ForLayerSet
+        if mat.is_a("IfcMaterialLayerSet"):
+            total = sum(l.LayerThickness or 0 for l in mat.MaterialLayers) * escala
+            if total:
+                return round(total * 100, 1)
+    # sem camada: deriva do volume / área lateral
+    return None
+
+
+def _area_da_parede(w, escala: float = 1.0, med: dict | None = None) -> float:
+    """
+    Área lateral da parede, em m².
+
+    Prefere a quantidade LÍQUIDA do IFC (NetSideArea) e CONFERE contra a
+    geometria medida. Duas armadilhas reais, nesta ordem:
+
+      1. somar "SideArea" por substring pegava NetSideArea E GrossSideArea, e a
+         parede era contada duas vezes;
+      2. arquivo com unidade trocada traz Qto já em m², e aplicar escala² de
+         milímetro zerava a área — quatro paredes de 14 m² somaram 0,0 m².
+
+    Por isso: um único nome explícito, dois candidatos (unidade do arquivo ou
+    SI) e a geometria como árbitro. Quantidade que discorda da geometria por
+    mais de 2x não é usada — geometria é medida, quantidade é declarada.
+    """
+    geom = (float(med["comprimento"]) * float(med["altura"])) if med else 0.0
+
+    lado = None
+    for rel in getattr(w, "IsDefinedBy", []) or []:
+        qto = getattr(rel, "RelatingPropertyDefinition", None)
+        if qto is None or not qto.is_a("IfcElementQuantity"):
+            continue
+        for q in qto.Quantities:
+            if q.is_a("IfcQuantityArea") and (q.Name or "") == "NetSideArea":
+                lado = float(q.AreaValue or 0)
+    if not lado:
+        return geom
+
+    if geom > 0:
+        candidatos = (lado, lado * escala ** 2)
+        melhor = min(candidatos, key=lambda a: abs(a - geom))
+        return melhor if abs(melhor - geom) <= geom else geom
+    return lado * escala ** 2 if escala != 1.0 else lado
+
+
+def _vaos_por_parede(f) -> dict[str, list[dict]]:
+    """
+    Vãos reais, ligados à parede por IfcRelVoidsElement.
+
+    A medida vem do mesmo lugar que o plano de execução usa
+    (execucao._medidas_da_abertura), para as duas camadas do relatório não
+    divergirem — orçamento com um vão e plano de fiadas com outro é pior que
+    não ter vão nenhum.
+
+    O que não tem medida em nenhum dos três níveis vira 'presumido' e é
+    contado, para não passar como medido.
+    """
+    from execucao import _medidas_da_abertura
+
+    saida: dict[str, list[dict]] = {}
+    for rel in getattr(f, "by_type", lambda *_: [])(("IfcRelVoidsElement")) or []:
+        parede = getattr(rel, "RelatingBuildingElement", None)
+        abertura = getattr(rel, "RelatedOpeningElement", None)
+        if parede is None or abertura is None:
+            continue
+        medidas = _medidas_da_abertura(abertura)
+        if not medidas:
+            continue
+        larg, alt = medidas
+        saida.setdefault(parede.GlobalId, []).append(
+            {"largura_m": round(larg, 2), "altura_m": round(alt, 2)})
+    return saida
+
+
+def detectar(caminho_ifc: str) -> list[Grupo]:
+    """Agrupa as paredes por tipo e devolve o que o modelo sabe sobre cada tipo."""
+    f = ifcopenshell.open(caminho_ifc)
+    escala, unidade = escala_do_ifc(f)
+    vaos = _vaos_por_parede(f)
+    grupos: dict[str, Grupo] = {}
+
+    # by_type("IfcWall") já inclui IfcWallStandardCase (subtipo). Somar os dois
+    # duplicava cada parede do modelo — 34 paredes onde existiam 17.
+    vistos = set()
+    for w in f.by_type("IfcWall"):
+        if w.GlobalId in vistos:
+            continue
+        vistos.add(w.GlobalId)
+        tipo = ""
+        for rel in getattr(w, "IsTypedBy", []) or []:
+            tipo = getattr(rel.RelatingType, "Name", "") or ""
+        esp = _espessura_da_parede(w, escala)
+        origem_esp = "material" if esp else None
+        med = None
+        try:
+            import ifcopenshell.geom as _g
+            from geometria import retangulo_da_parede
+            cfg = _g.settings(); cfg.set("use-world-coords", True)
+            verts = _np.array(_g.create_shape(cfg, w).geometry.verts,
+                              dtype=float).reshape(-1, 3)
+            med = retangulo_da_parede(verts, escala)   # em metros, sempre
+        except Exception:                          # noqa: BLE001
+            med = None
+        if esp is None and med and med["espessura"] > 0.02:
+            # sem camada de material declarada: a espessura está na geometria.
+            # Antes ficava "indefinida" em 14 paredes cuja medida o motor já
+            # tinha na mão — e espessura indefinida muda o bloco e o preço.
+            esp = round(med["espessura"] * 100, 1)
+            origem_esp = "geometria"
+        area = _area_da_parede(w, escala, med)
+        if not tipo:
+            tipo = f"Parede {esp:.0f} cm" if esp else "Parede sem tipo"
+        g = grupos.setdefault(tipo, Grupo(nome=tipo))
+        g.paredes += 1
+        g.area_bruta += area
+        if esp and g.espessura_cm is None:
+            g.espessura_cm, g.origem_espessura = esp, origem_esp
+        for v in vaos.get(w.GlobalId, []):
+            g.area_vaos += v["largura_m"] * v["altura_m"]
+            g.vaos_detectados += 1
+            g.vaos.append(v)
+
+    # porta e janela sem abertura modelada: presume o padrão e registra como tal
+    presumidos = [o for o in f.by_type("IfcDoor") + f.by_type("IfcWindow")
+                  if not any(o.GlobalId == x.GlobalId for x in ())] if False else None
+    portas = len(f.by_type("IfcDoor")) + len(f.by_type("IfcWindow"))
+    detectados = sum(g.vaos_detectados for g in grupos.values())
+    sobrando = max(portas - detectados, 0)
+
+    for g in grupos.values():
+        g.unidade = unidade          # registra de onde veio a escala
+
+    lista = sorted(grupos.values(), key=lambda g: -g.area_bruta)
+    if sobrando and lista:
+        alvo = lista[0]
+        alvo.vaos_presumidos = sobrando
+        alvo.area_vaos += sobrando * 1.89        # 0,90x2,10 porta
+
+    for g in lista:
+        if g.espessura_cm is None:
+            g.origem_espessura = "indefinida"
+        else:
+            arred = min(BLOCO_POR_ESPESSURA, key=lambda e: abs(e - g.espessura_cm))
+            g.bloco = BLOCO_POR_ESPESSURA.get(arred, "14x19x29")
+        if not g.bloco:
+            g.bloco = "14x19x29"      # premissa explícita; a ficha pode trocar
+        g.area_bruta = round(g.area_bruta, 2)
+        g.area_vaos = round(g.area_vaos, 2)
+    return lista
+
+
+def aplica_ficha(grupos: list[Grupo], ficha: dict) -> list[Grupo]:
+    """Sobrepõe o que o memorial define, mantendo a origem registrada."""
+    por_tipo = (ficha or {}).get("paredes") or {}
+    padrao = (ficha or {}).get("padrao") or {}
+    for g in grupos:
+        regra = por_tipo.get(g.nome) or padrao or {}
+        if "bloco" in regra:
+            g.bloco = regra["bloco"]
+            if g.origem_espessura == "indefinida":
+                g.origem_espessura = "ficha"
+        for chave in ("chapisco", "massa", "gesso"):
+            if chave in regra:
+                g.acabamento[chave] = regra[chave]
+    return grupos
+
+
+def salvar_ficha(grupos: list[Grupo], destino: str) -> Path:
+    p = Path(destino)
+    p.write_text(json.dumps(
+        {"paredes": {g.nome: {"bloco": g.bloco, **g.acabamento} for g in grupos}},
+        ensure_ascii=False, indent=2), encoding="utf-8")
+    return p
+
+
+def ficha_exemplo() -> dict:
+    return {
+        "obra": "Residência — exemplo",
+        "paredes": {
+            "Alvenaria 14 externa": {"bloco": "14x19x29", "chapisco": 2, "massa": 2, "gesso": False},
+            "Alvenaria 9 interna": {"bloco": "9x19x29", "chapisco": 2, "massa": 1, "gesso": True},
+            "Drywall": {"bloco": "9x19x29", "chapisco": 0, "massa": 0, "gesso": False},
+        },
+        "padrao": dict(PADRAO_ACABAMENTO),
+    }
+
+
+if __name__ == "__main__":
+    import sys
+    alvo = sys.argv[1] if len(sys.argv) > 1 else "casa_completa.ifc"
+    for g in detectar(alvo):
+        print(f"{g.nome:<24} {g.paredes:>2} paredes  {g.area_bruta:>8.2f} m²  "
+              f"esp {g.espessura_cm} ({g.origem_espessura})  bloco {g.bloco}  "
+              f"vãos {g.vaos_detectados} no modelo / {g.vaos_presumidos} presumidos")

@@ -1,0 +1,96 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ficha de especificação</title><style>
+:root{--fg:#1b232a;--mut:#6b7785;--acc:#1f3b57;--bd:#dde3e9;--bg:#f7f9fb}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:var(--fg);
+background:var(--bg);display:flex;min-height:100vh;align-items:center;justify-content:center;
+padding:24px 0}
+.card{background:#fff;border:1px solid var(--bd);border-radius:14px;padding:32px;
+max-width:660px;width:calc(100% - 32px);box-shadow:0 10px 40px rgba(27,35,42,.07)}
+h1{font-size:21px;margin:0 0 6px}
+p.sub{color:var(--mut);font-size:13.5px;line-height:1.55;margin:0 0 20px}
+label{display:block;font-size:11.5px;font-weight:600;letter-spacing:.03em;
+text-transform:uppercase;color:var(--acc);margin-bottom:6px}
+.drop{border:2px dashed var(--bd);border-radius:10px;padding:24px 16px;text-align:center;
+background:var(--bg);cursor:pointer;transition:.15s}
+.drop:hover{border-color:var(--acc);background:#eef3f8}
+.drop input{display:none}
+.drop span{color:var(--mut);font-size:13px}
+.drop strong{display:block;color:var(--acc);font-size:14px;margin-bottom:3px}
+input[type=number],select{width:100%;padding:9px 11px;border:1px solid var(--bd);
+border-radius:8px;font-size:14px;font-family:inherit;background:#fff}
+button{width:100%;margin-top:20px;padding:13px;border:0;border-radius:9px;
+background:var(--acc);color:#fff;font-size:14.5px;font-weight:600;cursor:pointer;font-family:inherit}
+button:hover{background:#16283b}
+.foot{margin-top:16px;font-size:11.5px;color:var(--mut);line-height:1.5}
+.grp{border:1px solid var(--bd);border-radius:10px;padding:16px;margin-bottom:12px}
+.grp h3{margin:0 0 3px;font-size:14.5px}
+.meta{color:var(--mut);font-size:12px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:1.2fr 1fr 1fr auto;gap:10px;align-items:end}
+.chk{display:flex;align-items:center;gap:7px;font-size:13px;padding-bottom:8px}
+.chk input{width:16px;height:16px}
+.badge{display:inline-block;font-size:10.5px;padding:2px 7px;border-radius:20px;
+background:#eef3f8;color:var(--acc);margin-left:6px;vertical-align:middle}
+.badge.warn{background:#fdf1e7;color:#a35b17}
+</style></head><body>
+<div class="card">
+  <h1>Ficha de especificação</h1>
+  <p class="sub">O modelo trouxe <strong>2 tipo(s) de parede</strong> e
+  <strong>117.60 m²</strong> de alvenaria. Confira o que veio do modelo e
+  ajuste só o acabamento.</p>
+  <form method="post" action="/gerar">
+    <input type="hidden" name="token" value="1507eff524ae">
+    <input type="hidden" name="uf" value="SP">
+    <input type="hidden" name="bdi" value="25.0">
+    <div class="grp">
+  <h3>Alvenaria 14 externa<span class="badge">espessura do modelo</span></h3>
+  <div class="meta">4 parede(s) · 100.80 m² · espessura 14 cm ·
+    1 vão(s) medido(s), 1 presumido(s)</div>
+  <input type="hidden" name="g0_nome" value="Alvenaria 14 externa">
+  <div class="grid">
+    <div>
+      <label>Bloco</label>
+      <select name="g0_bloco"><option value="9x19x29">9x19x29</option><option value="14x19x29" selected>14x19x29</option><option value="14x19x39">14x19x39</option><option value="19x19x39">19x19x39</option></select>
+    </div>
+    <div>
+      <label>Chapisco</label>
+      <select name="g0_chap"><option value="0">sem chapisco</option><option value="1">1 face</option><option value="2" selected>2 faces</option></select>
+    </div>
+    <div>
+      <label>Massa única</label>
+      <select name="g0_massa"><option value="0">sem massa</option><option value="1">1 face</option><option value="2" selected>2 faces</option></select>
+    </div>
+    <div class="chk"><input type="checkbox" name="g0_gesso" value="1" >
+      <span>gesso</span></div>
+  </div>
+</div><div class="grp">
+  <h3>Alvenaria 9 interna<span class="badge">espessura do modelo</span></h3>
+  <div class="meta">1 parede(s) · 16.80 m² · espessura 9 cm ·
+    sem vão</div>
+  <input type="hidden" name="g1_nome" value="Alvenaria 9 interna">
+  <div class="grid">
+    <div>
+      <label>Bloco</label>
+      <select name="g1_bloco"><option value="9x19x29" selected>9x19x29</option><option value="14x19x29">14x19x29</option><option value="14x19x39">14x19x39</option><option value="19x19x39">19x19x39</option></select>
+    </div>
+    <div>
+      <label>Chapisco</label>
+      <select name="g1_chap"><option value="0">sem chapisco</option><option value="1">1 face</option><option value="2" selected>2 faces</option></select>
+    </div>
+    <div>
+      <label>Massa única</label>
+      <select name="g1_massa"><option value="0">sem massa</option><option value="1">1 face</option><option value="2" selected>2 faces</option></select>
+    </div>
+    <div class="chk"><input type="checkbox" name="g1_gesso" value="1" >
+      <span>gesso</span></div>
+  </div>
+</div>
+    <label style="margin-top:6px">Observação do projeto (opcional)</label>
+    <input type="text" name="obs" placeholder="ex.: obra em terreno em declive"
+           style="width:100%;padding:9px 11px;border:1px solid #dde3e9;border-radius:8px;
+           font-size:14px;font-family:inherit">
+    <button>Gerar orçamento em PDF</button>
+  </form>
+  <div class="foot">Referência de preço: SINAPI SP 06/2026 (ISD).</div>
+</div></body></html>

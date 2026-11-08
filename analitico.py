@@ -1,0 +1,177 @@
+"""
+analitico.py — Orçamento por estado, com a parede aberta por TIPO do modelo.
+
+Cada tipo de parede que existe no IFC vira uma linha de orçamento com o seu
+próprio bloco e o seu próprio acabamento. Parede externa de 14 cm e divisória
+interna de 9 cm têm preço e serviço diferentes — tratar as duas como iguais é
+o erro que este módulo existe para evitar.
+
+O que vem do modelo: tipo, espessura, área e vãos.
+O que vem da ficha: faces de chapisco e massa, gesso, e bloco quando a
+espessura não decide.
+
+Uso:
+    python analitico.py casa_tipos.ifc --uf BA --bdi 25
+    python analitico.py casa_tipos.ifc --ficha ficha.json --uf RJ
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from decimal import Decimal
+
+from extrator import extrair
+from ficha import Grupo, aplica_ficha, detectar
+from precos import ESTADOS, preco
+
+COMP = {
+    "alvenaria": "103346",   # alvenaria de vedação bloco cerâmico (m²)
+    "chapisco":  "87878",    # chapisco em alvenaria (m²)
+    "massa":     "87529",    # massa única 1:2:8 (m²)
+    "concreto":  "103675",   # concreto fck 25 (m³)
+    "forma":     "92419",    # forma de peça (m²)
+    "aco":       "92765",    # armação CA-50 (kg)
+}
+
+VERGA_B, VERGA_H = 0.14, 0.19
+APOIO_M = 0.30
+
+
+def _verga_do_grupo(g: Grupo) -> float:
+    """Comprimento de verga/contraverga: vão + 2 apoios de 30 cm."""
+    total = 0.0
+    for v in g.vaos:
+        total += v["largura_m"] + 2 * APOIO_M                      # verga
+        if v.get("tipo") == "janela":
+            total += v["largura_m"] + 2 * APOIO_M                  # contraverga
+    if g.vaos_presumidos:
+        # vão presumido entra como janela: verga + contraverga
+        total += g.vaos_presumidos * (0.90 + 2 * APOIO_M) * 2
+    return total
+
+
+def orcar(ifc: str, uf: str = "SP", bdi_pct: Decimal = Decimal("25"),
+          ficha: dict | None = None, verbose: bool = False) -> dict:
+    if uf not in ESTADOS:
+        raise ValueError(f"UF inválida: {uf}")
+
+    grupos = aplica_ficha(detectar(ifc), ficha or {})
+    dados = extrair(ifc)
+
+    volume_concreto = sum(i["quantidade"] for i in dados["itens"]
+                          if i["tipo"] in ("IfcSlab", "IfcColumn", "IfcBeam"))
+    aco_estrutura = volume_concreto * 90
+    forma_estrutura = volume_concreto * 6
+
+    itens, pendentes = [], []
+    comprimento_verga = 0.0
+
+    def linha(etapa: str, chave: str, desc: str, qtd: float, un: str) -> None:
+        if qtd <= 0:
+            return
+        p = preco(COMP[chave], uf)
+        if not p:
+            pendentes.append(f"{desc} (cód. {COMP[chave]})")
+            return
+        itens.append({"etapa": etapa, "descricao": desc, "codigo": COMP[chave],
+                      "unidade": p["unidade"] or un, "quantidade": round(qtd, 2),
+                      "preco": p["preco"], "total": round(qtd * p["preco"], 2)})
+        if verbose:
+            print(f"  {p['codigo']} {p['preco']:>9.2f} x {qtd:>9.2f} = "
+                  f"{qtd * p['preco']:>12.2f}  {desc[:50]}")
+
+    for g in grupos:
+        # Camada de acabamento modelada como parede (1-3 cm): cobrar alvenaria
+        # de bloco nela é vender reboco como parede. Sai do orçamento e entra
+        # como pendência declarada.
+        if g.espessura_cm and g.espessura_cm < 5:
+            pendentes.append(
+                f"{g.nome} - {g.area_bruta:.1f} m2 de revestimento modelado como "
+                f"parede: nao orcado como alvenaria")
+            continue
+        area = g.area_liquida
+        if area <= 0:
+            continue
+        linha("Alvenaria", "alvenaria",
+              f"{g.nome} - alvenaria bloco {g.bloco}", area, "m2")
+        linha("Revestimento", "chapisco",
+              f"{g.nome} - chapisco ({g.acabamento['chapisco']} face(s))",
+              area * g.acabamento["chapisco"], "m2")
+        linha("Revestimento", "massa",
+              f"{g.nome} - massa unica ({g.acabamento['massa']} face(s))",
+              area * g.acabamento["massa"], "m2")
+        if g.acabamento.get("gesso"):
+            pendentes.append(f"{g.nome} - gesso liso em parede (sem composicao na fonte)")
+        comprimento_verga += _verga_do_grupo(g)
+
+    if volume_concreto <= 0:
+        # Laje, viga e pilar pesam mais que a alvenaria numa casa. Se o modelo
+        # tem esses elementos e o IFC não declarou volume, o orçamento fecharia
+        # sem estrutura e sem avisar — foi o que aconteceu na primeira rodada
+        # neste modelo: R$ 123 mil para 3 pavimentos, zero laje.
+        sem_qto = [i for i in dados["itens"]
+                   if i["tipo"] in ("IfcSlab", "IfcColumn", "IfcBeam")
+                   and not i["declarado"]]
+        if sem_qto:
+            pendentes.append(
+                f"ESTRUTURA NAO ORCADA: {len(sem_qto)} elemento(s) de concreto "
+                f"(lajes/vigas/pilares) sem quantidade no IFC — medir antes de "
+                f"fechar o preco")
+
+    linha("Estrutura", "concreto", "Concreto fck 25 MPa - lajes, vigas e pilares",
+          volume_concreto, "m3")
+    linha("Estrutura", "forma", "Forma de madeira - estrutura", forma_estrutura, "m2")
+    linha("Estrutura", "aco", "Aco CA-50 - estrutura", aco_estrutura, "kg")
+
+    if comprimento_verga > 0:
+        linha("Vergas", "concreto", "Concreto das vergas e contravergas",
+              comprimento_verga * VERGA_B * VERGA_H, "m3")
+        linha("Vergas", "forma", "Forma das vergas",
+              comprimento_verga * (2 * VERGA_H + VERGA_B), "m2")
+        linha("Vergas", "aco", "Aco das vergas (1 fio 10 + estribos)",
+              comprimento_verga * 0.917, "kg")
+
+    if not itens:
+        # orçamento de zero reais não é orçamento: é falha de leitura disfarçada
+        raise ValueError("o modelo não tem quantitativo aproveitável — "
+                         "verifique unidade, área de parede e tipos de elemento")
+
+    direto = sum(Decimal(str(i["total"])) for i in itens)
+    bdi = direto * bdi_pct / 100
+    return {
+        "obra": dados["obra"], "arquivo": dados["arquivo"], "uf": uf,
+        "referencia": f"SINAPI {uf} 06/2026 (ISD)",
+        "grupos": [{"nome": g.nome, "paredes": g.paredes,
+                    "area_bruta": g.area_bruta,
+                    "area_liquida": round(g.area_liquida, 2),
+                    "espessura_cm": g.espessura_cm, "origem": g.origem_espessura,
+                    "bloco": g.bloco, **g.acabamento,
+                    "vaos": g.vaos_detectados, "presumidos": g.vaos_presumidos}
+                   for g in grupos],
+        "area_parede": round(sum(g.area_bruta for g in grupos), 2),
+        "area_liquida": round(sum(g.area_liquida for g in grupos), 2),
+        "volume_concreto": round(volume_concreto, 2),
+        "verga_m": round(comprimento_verga, 2),
+        "itens": itens, "pendentes": pendentes, "faltando": pendentes,
+        "total_direto": float(direto), "bdi_pct": float(bdi_pct),
+        "bdi": float(bdi), "total": float(direto + bdi),
+    }
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("ifc")
+    ap.add_argument("--uf", default="SP")
+    ap.add_argument("--bdi", type=float, default=25)
+    ap.add_argument("--ficha")
+    a = ap.parse_args()
+    fj = json.loads(open(a.ficha, encoding="utf-8").read()) if a.ficha else None
+    o = orcar(a.ifc, a.uf, Decimal(str(a.bdi)), fj, verbose=True)
+    print(f"\n{o['obra']} - {o['referencia']}")
+    for g in o["grupos"]:
+        print(f"  {g['nome']:<26} {g['paredes']} paredes {g['area_bruta']:>7.2f} m2  "
+              f"esp {g['espessura_cm']} ({g['origem']}) bloco {g['bloco']}")
+    print(f"custo direto R$ {o['total_direto']:,.2f} - BDI {o['bdi_pct']:.0f}% - "
+          f"TOTAL R$ {o['total']:,.2f}")
+    if o["pendentes"]:
+        print("pendencias:", "; ".join(o["pendentes"]))
