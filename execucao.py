@@ -508,6 +508,12 @@ def salvar(plano: dict, pasta: str | Path) -> dict[str, Path]:
     return {"json": j, "csv": c, "vergas": v}
 
 
+def _fmt_off(v):
+    """Offset do vão na parede, ou '?' quando o export não trouxe posição."""
+    o = v.get("offset")
+    return "?" if o is None else f"{o:.2f}"
+
+
 if __name__ == "__main__":
     import sys
     alvo = sys.argv[1] if len(sys.argv) > 1 else "casa_vaos.ifc"
@@ -528,7 +534,7 @@ if __name__ == "__main__":
         for v in p["vaos"]:
             print(f"     vão: {v['nome']:<16} larg {v['largura']:.2f} · "
                   f"peitoril {v['peitoril']:.2f} · topo {v['topo']:.2f} · "
-                  f"offset {v['offset']:.2f}")
+                  f"offset {_fmt_off(v)}")
         for vg in p["vergas"]:
             print(f"     {vg['tipo']:<12} {vg['vao']:<16} canaleta {vg['comprimento']:.2f} m · "
                   f"armadura {vg['comprimento_armadura']:.2f} m · z {vg['z']:.2f} · "

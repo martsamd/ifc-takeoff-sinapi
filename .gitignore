@@ -43,3 +43,6 @@ validacao/vivienda/variantes/
 !.env.example
 *.pem
 *.key
+
+# rascunho de uploads do serviço
+servico/trabalho/

@@ -7,6 +7,11 @@ repetir a consulta.
 
 Fonte: sinapi.eng.br (dados públicos do SINAPI), tabela ISD — sem desoneração.
 Referência padrão: 2026-06.
+
+Quando não há cache local, o módulo carrega primeiro `precos_snapshot.csv` —
+o recorte de preços que os testes usam, versionado no repositório — e só
+consulta a fonte para o código que o snapshot não cobre. É o que faz
+`python -m unittest` rodar num clone limpo e sem rede.
 """
 from __future__ import annotations
 
@@ -19,6 +24,8 @@ import requests
 
 AQUI = Path(__file__).parent
 CACHE = AQUI / "precos_cache.db"
+SNAPSHOT = AQUI / "precos_snapshot.csv"
+_semeado = False
 H = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 DATA_REF = "2026-06-01"
 
@@ -31,11 +38,29 @@ ESTADOS = {
 }
 
 
+def _semear(con: sqlite3.Connection) -> None:
+    """Carrega o snapshot versionado quando o cache está vazio."""
+    global _semeado
+    if _semeado:
+        return
+    _semeado = True
+    if con.execute("SELECT 1 FROM precos LIMIT 1").fetchone() or not SNAPSHOT.exists():
+        return
+    import csv
+    with SNAPSHOT.open(encoding="utf-8") as f:
+        con.executemany(
+            "INSERT OR IGNORE INTO precos VALUES (?,?,?,?,?,?)",
+            [(r["codigo"], r["uf"], r["descricao"], r["unidade"],
+              float(r["preco"]), r["referencia"]) for r in csv.DictReader(f)])
+    con.commit()
+
+
 def _db() -> sqlite3.Connection:
     con = sqlite3.connect(CACHE)
     con.execute("""CREATE TABLE IF NOT EXISTS precos (
         codigo TEXT, uf TEXT, descricao TEXT, unidade TEXT, preco REAL,
         referencia TEXT, PRIMARY KEY (codigo, uf))""")
+    _semear(con)
     return con
 
 

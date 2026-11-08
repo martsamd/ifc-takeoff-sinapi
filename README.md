@@ -1,0 +1,97 @@
+# IFC takeoff → priced budget (Brazil)
+
+**Quantities and cost from an IFC model, priced with the Brazilian official table (SINAPI), with a gate that refuses to price what the file cannot support.**
+
+Most takeoff scripts answer "how many m² of wall?". The expensive mistake in construction budgeting is not a wrong multiplication — it is a **plausible number computed from a model that was missing something**. A wall priced solid because the door was never linked as an opening looks exactly like a correct budget. So the first module in this pipeline is not a calculator: it is a refusal contract.
+
+![Pipeline](docs/pipeline.png)
+
+Read, IFC → priced budget, no Revit licence required:
+
+- **IFC** from Revit, ArchiCAD or Tekla (plain text, `pip install ifcopenshell`)
+- **Gate** — 11 checks, exit code `2` means *do not price this file*
+- **Quantities** — measured from the model, declared `IfcQuantity` preferred when it exists
+- **Unit prices** — SINAPI per state (27 UFs), cached and dated
+- **Budget** — direct cost + BDI, one line per wall type, pendencies printed outside the total
+
+## Why the gate exists
+
+The engine was tested against real exports, not fixtures. Three defects it found in its own output are now pinned by tests:
+
+| what looked right | what was wrong | fix |
+|---|---|---|
+| floor area from the slab | read the **last** layer (`Concreto`) instead of the first → 0.0 m² on 31 tiled slabs | first layer of the layer set |
+| ceiling area | bounding box on an L-shaped ceiling → 695 m² | projection of top faces only → 284 m² |
+| slab volume = concrete | the architectural mesh is 47.4 m³ of tile, mortar, gravel and grass; the concrete layer is 20.0 m³ | measure concrete from the structural model, not the architectural one |
+
+None of these raised an exception. All three produced a total that looked like a budget.
+
+## Measured, not claimed
+
+Every number below comes from a command in this repository:
+
+| case | command | result |
+|---|---|---|
+| 5 walls, 4×14 cm + 1×9 cm | `python execucao.py casa_tipos.ifc` | **1,864 blocks** of 14×19×29 / 9×19×29 |
+| same model, priced in SP | `python analitico.py casa_tipos.ifc --uf SP` | **R$ 42,179.53** direct · **R$ 52,724.41** with 25% BDI |
+| same model, priced in RJ | `--uf RJ` | **R$ 47,270.98** — the state index alone is **+12.07%** |
+| model with a door but no opening | `python conferencia.py casa_completa.ifc` | **exit 2**: `SEM_VOES` — "do not close a price with this file" |
+| model with openings linked | `python conferencia.py casa_vaos.ifc` | **exit 0**: safe to price |
+| real Revit IFC2x3 house (public sample) | `python validar.py validacao/vivienda/VIVIENDA.ifc` | 107 walls, 585 m², 49 openings, 9 storeys, **zero `IfcQuantity`** — everything measured from geometry |
+| architectural vs structural export of one project | `python estrutura_geom.py` on both | same concrete to **1.0% on slabs, 5.3% on columns** |
+| hydraulics, two exports of one network | `python hidraulica.py <ifc>` | **405.5 m** of pipe in 280 segments; the declared diameter in one of the files was **30.48× the measured one** |
+
+The cross-discipline agreement is the validation: architecture and structure were exported by different people, measured independently, and landed within a few percent — which is what you show when no human budget exists to compare against.
+
+## Quickstart
+
+```bash
+pip install -r requirements.txt
+
+# 1. can this file be priced at all?
+python conferencia.py casa_vaos.ifc          # exit 0 = yes, exit 2 = no
+python conferencia.py casa_completa.ifc      # exit 2: openings not linked
+
+# 2. quantities and cost
+python analitico.py casa_tipos.ifc --uf SP --bdi 25
+python execucao.py casa_tipos.ifc            # blocks, courses, lintels, per-block plan
+
+# 3. tests (6 cases, ~5 s, no network needed)
+python -m unittest discover -s tests -v
+
+# 4. web service: upload IFC, get a priced PDF (the gate runs before the price)
+python servico/app.py            # http://127.0.0.1:8000
+```
+
+## Modules
+
+| module | responsibility |
+|---|---|
+| `conferencia.py` | the gate: 11 checks with `BLOCK` / `ALERT` / `OK` and an exit code |
+| `unidades.py`, `geometria.py` | file units decided by measurement; walls measured on their own axis (SVD), never on the bounding box |
+| `extrator.py`, `estrutura_geom.py` | quantities; concrete by closed-mesh divergence with welded vertices and dedupe by volume + centroid |
+| `alvenaria.py` | wall decomposition: block, mortar, grout, lintel channel, steel, plaster |
+| `acabamentos.py`, `hidraulica.py` | floor / ceiling / glazing from slab layers and coverings; pipe metres by diameter |
+| `precos.py` | SINAPI per state, local cache, dated snapshot |
+| `analitico.py`, `orcamento.py` | budget: one line per wall type, BDI, pendencies outside the total |
+| `execucao.py`, `execucao_view.py` | site instruction: courses with running bond, lintels per NBR 6118 anchorage, numbered SVG plan |
+| `ficha.py`, `validar.py` | what the model carries vs what the user must supply; validation protocol on a real project |
+| `servico/app.py` | FastAPI + fpdf2: upload → conference → budget → PDF |
+
+## Honest limitations
+
+- **Not a design.** Feasibility-grade quantities and cost (±25%). Sizing, reinforcement and the engineering signature stay with the engineer.
+- **Doors and windows are counted but not priced** — no composition is mapped yet; they are printed as a pendency, never as zero inside the total.
+- **Rebar is a rate** (kg/m³ by element type), not a takeoff. Where `IfcReinforcingBar` exists it is a sample: 122 drawn bars weighed 164 kg against 6,133 kg from the rate for the same 68 m³.
+- **Hydraulics are measured, not priced** — the engine has no pipe or fixture composition, so it reports metres per diameter for quoting.
+- **SINAPI prices are a dated snapshot** — `precos_snapshot.csv` (06/2026, 8 states, 60 rows) is
+  versioned so the tests run offline; any code outside it is fetched from sinapi.eng.br and cached
+  locally. Refresh by deleting `precos_cache.db`.
+- **Tested on houses and one mid-size project**, not on industrial or infrastructure models.
+- Quantity sets are missing from most exports (CoordinationView and several IFC4 writers). The engine measures from geometry when they are absent — which works, but is not what the author declared in the model.
+
+## License
+
+Published for evaluation and portfolio purposes. The pricing engine is used commercially in a takeoff service; reuse of the engine in a commercial product requires written permission. To release it under a permissive licence, add the `LICENSE` file of your choice — the code has no third-party dependencies beyond the ones in `requirements.txt`.
+
+Sample models in `validacao/` come from public sources and are used here for validation only. Models larger than 2 MB are excluded from the repository on purpose; `validar.py` and `_variantes.py` regenerate what they need.
