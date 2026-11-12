@@ -9,7 +9,7 @@ Most takeoff scripts answer "how many m² of wall?". The expensive mistake in co
 Read, IFC → priced budget, no Revit licence required:
 
 - **IFC** from Revit, ArchiCAD or Tekla (plain text, `pip install ifcopenshell`)
-- **Gate** — 11 checks, exit code `2` means *do not price this file*
+- **Gate** — 13 checks, exit code `2` means *do not price this file*
 - **Quantities** — measured from the model, declared `IfcQuantity` preferred when it exists
 - **Unit prices** — SINAPI per state (27 UFs), cached and dated
 - **Budget** — direct cost + BDI, one line per wall type, pendencies printed outside the total
@@ -26,6 +26,24 @@ The engine was tested against real exports, not fixtures. Three defects it found
 
 None of these raised an exception. All three produced a total that looked like a budget.
 
+A fourth defect was worse than a wrong number: on an IFC2X3 export the conference **did not run at
+all**. `by_type("IfcPipeSegment")` raises `RuntimeError` where the entity does not exist in the
+schema, and the whole report died before printing anything. A crash is loud — but it also means
+every model exported in IFC2X3, which is most Portuguese and Spanish Revit exports, was skipped
+without a verdict. Fixed by a schema-tolerant lookup; pinned by
+`test_ifc2x3_conference_does_not_crash`.
+
+The same fix exposed a geometry bug underneath: the wall was measured from its `Axis`
+representation, a two-point curve with zero area, and the shape object was discarded before its
+vertices were read — so the measured wall came out at 0.0 m². It now reads `Body` / `Facetation`
+and keeps the shape alive while reading.
+
+An estimate is a claim made under incomplete information, and the pendencies are the boundary of
+that claim. `docs/portfolio/00_pendencies_and_estimate_class.md` makes that case in writing —
+estimate classes (AACE 18R-97 and their accuracy ranges), the Brazilian equivalent in NBR 14653,
+and four reproducible cases with the pendencies the software itself emitted. The PDF beside it is
+the same document as a client-facing deliverable.
+
 ## Measured, not claimed
 
 Every number below comes from a command in this repository:
@@ -37,9 +55,9 @@ Every number below comes from a command in this repository:
 | same model, priced in RJ | `--uf RJ` | **R$ 47,270.98** — the state index alone is **+12.07%** |
 | model with a door but no opening | `python conferencia.py casa_completa.ifc` | **exit 2**: `SEM_VOES` — "do not close a price with this file" |
 | model with openings linked | `python conferencia.py casa_vaos.ifc` | **exit 0**: safe to price |
-| real Revit IFC2x3 house (public sample) | `python validar.py validacao/vivienda/VIVIENDA.ifc` | 107 walls, 585 m², 49 openings, 9 storeys, **zero `IfcQuantity`** — everything measured from geometry |
+| real Revit IFC2x3 house (public sample) | `python validar.py validacao/vivienda/VIVIENDA.ifc` | 107 walls, 585.3 m², 49 openings, 12 storeys, **zero `IfcQuantity`** — everything measured from geometry |
 | architectural vs structural export of one project | `python estrutura_geom.py` on both | same concrete to **1.0% on slabs, 5.3% on columns** |
-| hydraulics, two exports of one network | `python hidraulica.py <ifc>` | **405.5 m** of pipe in 280 segments; the declared diameter in one of the files was **30.48× the measured one** |
+| hydraulics, two exports of one network | `python hidraulica.py engenhaBIM-HIDRO-001.ifc` — **project export, not in this repo** | **405.5 m** of pipe in 280 segments; the declared diameter in one of the files was **30.48× the measured one** |
 
 The cross-discipline agreement is the validation: architecture and structure were exported by different people, measured independently, and landed within a few percent — which is what you show when no human budget exists to compare against.
 
@@ -56,7 +74,7 @@ python conferencia.py casa_completa.ifc      # exit 2: openings not linked
 python analitico.py casa_tipos.ifc --uf SP --bdi 25
 python execucao.py casa_tipos.ifc            # blocks, courses, lintels, per-block plan
 
-# 3. tests (6 cases, ~5 s, no network needed)
+# 3. tests (9 cases, ~10 s, no network needed)
 python -m unittest discover -s tests -v
 
 # 4. web service: upload IFC, get a priced PDF (the gate runs before the price)
@@ -67,7 +85,7 @@ python servico/app.py            # http://127.0.0.1:8000
 
 | module | responsibility |
 |---|---|
-| `conferencia.py` | the gate: 11 checks with `BLOCK` / `ALERT` / `OK` and an exit code |
+| `conferencia.py` | the gate: 13 checks with `BLOCK` / `ALERT` / `OK` and an exit code |
 | `unidades.py`, `geometria.py` | file units decided by measurement; walls measured on their own axis (SVD), never on the bounding box |
 | `extrator.py`, `estrutura_geom.py` | quantities; concrete by closed-mesh divergence with welded vertices and dedupe by volume + centroid |
 | `alvenaria.py` | wall decomposition: block, mortar, grout, lintel channel, steel, plaster |
