@@ -108,6 +108,7 @@ class TestIFC2X3(unittest.TestCase):
     """
 
     VIVIENDA = ROOT / "validacao" / "vivienda" / "VIVIENDA.ifc"
+    EXEMPLO = ROOT / "validacao" / "example.ifc"
 
     @unittest.skipUnless(VIVIENDA.exists(), "VIVIENDA.ifc ausente no clone")
     def test_ifc2x3_walls_are_measured(self):
@@ -123,6 +124,16 @@ class TestIFC2X3(unittest.TestCase):
         out = run("conferencia.py", str(self.VIVIENDA))
         self.assertIn(out.returncode, (0, 2), out.stderr[-800:])
         self.assertIn("107 paredes", out.stdout)
+        self.assertNotIn("Traceback", out.stderr)
+
+    @unittest.skipUnless(EXEMPLO.exists(), "example.ifc ausente no clone")
+    def test_ifc2x3_hydraulics_does_not_crash(self):
+        # O mesmo by_type("IfcPipeSegment") derrubava o modulo hidraulico, que
+        # so foi corrigido depois da conferencia. Modelo 2X3 tem de devolver
+        # 0 trechos com a pendencia escrita, nunca excecao.
+        out = run("hidraulica.py", str(self.EXEMPLO), timeout=300)
+        self.assertEqual(out.returncode, 0, out.stderr[-800:])
+        self.assertIn("trechos", out.stdout)
         self.assertNotIn("Traceback", out.stderr)
 
 

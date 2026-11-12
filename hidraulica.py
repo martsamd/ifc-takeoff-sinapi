@@ -108,6 +108,24 @@ def _medidas(el, settings) -> tuple[float, float]:
     return L, 2 * r * 1000.0
 
 
+def _tipos(m, *nomes) -> list:
+    """
+    by_type tolerante ao schema.
+
+    IFC2X3 nao tem IfcPipeSegment nem IfcPipeFitting: by_type levanta
+    RuntimeError e o modulo inteiro morria antes de medir qualquer trecho —
+    modelo 2X3 nunca era medido, e o usuario recebia uma excecao em vez de
+    "0 trechos" com a pendencia escrita.
+    """
+    achados = []
+    for nome in nomes:
+        try:
+            achados.extend(m.by_type(nome))
+        except RuntimeError:          # entidade nao existe neste schema
+            continue
+    return achados
+
+
 def medir(caminho: str) -> dict:
     m = ifcopenshell.open(caminho)
     st = ifcopenshell.geom.settings()
@@ -118,7 +136,7 @@ def medir(caminho: str) -> dict:
     medidos: list[float] = []
     sem_medida: list[str] = []
 
-    for s in m.by_type("IfcPipeSegment"):
+    for s in _tipos(m, "IfcPipeSegment", "IfcFlowSegment"):
         try:
             L, d_mm = _medidas(s, st)
             if L <= 0.01 or L > 300 or d_mm <= 2 or d_mm > 2000:
@@ -148,7 +166,7 @@ def medir(caminho: str) -> dict:
                          ("IfcValve", "registros/valvulas"),
                          ("IfcFlowTerminal", "aparelhos (vaso, lavatorio, tanque, ralo)"),
                          ("IfcTank", "reservatorios")):
-        n = len(m.by_type(tipo))
+        n = len(_tipos(m, tipo))
         if n:
             pecas[rotulo] = n
 
