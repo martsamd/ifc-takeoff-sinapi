@@ -23,7 +23,8 @@ def volume(elem) -> float:
     """Volume de malha fechada pelo teorema da divergência."""
     cfg = ifcopenshell.geom.settings()
     cfg.set("use-world-coords", True)
-    shp = ifcopenshell.geom.create_shape(cfg, elem).geometry
+    _shp = ifcopenshell.geom.create_shape(cfg, elem)      # Shape vivo
+    shp = _shp.geometry
     v = np.array(shp.verts, dtype=float).reshape(-1, 3)
     f = np.array(shp.faces, dtype=int).reshape(-1, 3)
     a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
@@ -77,8 +78,8 @@ def com_volume():
         # 39 lajes e subestimou o concreto.
         cfg = ifcopenshell.geom.settings()
         cfg.set("use-world-coords", True)
-        vv = np.array(ifcopenshell.geom.create_shape(cfg, l).geometry.verts,
-                      dtype=float).reshape(-1, 3)
+        _s = ifcopenshell.geom.create_shape(cfg, l)       # Shape vivo
+        vv = np.array(_s.geometry.verts, dtype=float).reshape(-1, 3)
         cz = round(float(vv[:, 2].mean()), 2)
         cx = round(float(vv[:, 0].mean()), 2)
         chave = (round(vol, 3), cz, cx)

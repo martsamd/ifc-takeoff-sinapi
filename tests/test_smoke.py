@@ -95,5 +95,36 @@ class TestUnits(unittest.TestCase):
         self.assertIn("16.80 m2", out.stdout)
 
 
+class TestIFC2X3(unittest.TestCase):
+    """IFC2X3 sem IfcQuantity: a area sai da geometria, e geometria falha calada.
+
+    Duas armadilhas reais, medidas neste arquivo:
+
+      1. a representacao "Axis" e uma curva de 2 pontos, e create_shape nela
+         devolve geometria sem area — o que se mede e o "Body";
+      2. o Shape de create_shape precisa continuar vivo: em temporario o buffer
+         e coletado antes da leitura e as 107 paredes somavam 0,0 m2 sem erro,
+         derrubando o orcamento inteiro em silencio.
+    """
+
+    VIVIENDA = ROOT / "validacao" / "vivienda" / "VIVIENDA.ifc"
+
+    @unittest.skipUnless(VIVIENDA.exists(), "VIVIENDA.ifc ausente no clone")
+    def test_ifc2x3_walls_are_measured(self):
+        out = run("analitico.py", str(self.VIVIENDA), timeout=600)
+        self.assertEqual(out.returncode, 0, out.stderr[-1200:])
+        direto = brl(re.search(r"custo direto R\$ ([\d.,]+)", out.stdout).group(1))
+        self.assertAlmostEqual(direto, 98916.73, places=2)
+
+    @unittest.skipUnless(VIVIENDA.exists(), "VIVIENDA.ifc ausente no clone")
+    def test_ifc2x3_conference_does_not_crash(self):
+        # IFC2X3 nao tem IfcPipeSegment: by_type levanta RuntimeError e o modelo
+        # deixava de ser conferido. Tem de sair relatorio, nao excecao.
+        out = run("conferencia.py", str(self.VIVIENDA))
+        self.assertIn(out.returncode, (0, 2), out.stderr[-800:])
+        self.assertIn("107 paredes", out.stdout)
+        self.assertNotIn("Traceback", out.stderr)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

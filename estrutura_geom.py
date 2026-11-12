@@ -42,7 +42,8 @@ def _malha(el):
     import ifcopenshell.geom as g
     cfg = g.settings()
     cfg.set("use-world-coords", True)
-    shp = g.create_shape(cfg, el).geometry
+    _shp = g.create_shape(cfg, el)                        # Shape vivo
+    shp = _shp.geometry
     v = np.array(shp.verts, dtype=float).reshape(-1, 3)
     f = np.array(shp.faces, dtype=int).reshape(-1, 3)
     return v, f

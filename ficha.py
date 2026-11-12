@@ -50,6 +50,7 @@ class Grupo:
     bloco: str = ""
     vaos_detectados: int = 0
     vaos_presumidos: int = 0
+    sem_medida: int = 0            # paredes sem área: geometria não mediu
     vaos: list = field(default_factory=list)      # medidas reais do modelo
     acabamento: dict = field(default_factory=lambda: dict(PADRAO_ACABAMENTO))
 
@@ -163,9 +164,22 @@ def detectar(caminho_ifc: str) -> list[Grupo]:
             import ifcopenshell.geom as _g
             from geometria import retangulo_da_parede
             cfg = _g.settings(); cfg.set("use-world-coords", True)
-            verts = _np.array(_g.create_shape(cfg, w).geometry.verts,
-                              dtype=float).reshape(-1, 3)
-            med = retangulo_da_parede(verts, escala)   # em metros, sempre
+            # 1) a representacao "Axis" e uma curva de 2 pontos: create_shape
+            #    nela devolve geometria sem area. O que se mede e o "Body".
+            rep = None
+            if w.Representation:
+                for r in w.Representation.Representations:
+                    if r.RepresentationIdentifier in ("Body", "Facetation"):
+                        rep = r
+                        break
+            # 2) o Shape precisa continuar vivo: create_shape(...).geometry num
+            #    temporario e coletado antes da leitura e devolve lista vazia —
+            #    a parede entrava com 0,0 m2 sem erro nenhum, e o total saia
+            #    menor que o real com cara de orcamento fechado.
+            shp = _g.create_shape(cfg, w, repr=rep) if rep is not None else None
+            if shp is not None:
+                verts = _np.array(shp.geometry.verts, dtype=float).reshape(-1, 3)
+                med = retangulo_da_parede(verts, escala)   # em metros, sempre
         except Exception:                          # noqa: BLE001
             med = None
         if esp is None and med and med["espessura"] > 0.02:
@@ -180,6 +194,9 @@ def detectar(caminho_ifc: str) -> list[Grupo]:
         g = grupos.setdefault(tipo, Grupo(nome=tipo))
         g.paredes += 1
         g.area_bruta += area
+        if area <= 0:
+            # parede contada e nao medida: nao pode virar 0,0 m2 em silencio
+            g.sem_medida += 1
         if esp and g.espessura_cm is None:
             g.espessura_cm, g.origem_espessura = esp, origem_esp
         for v in vaos.get(w.GlobalId, []):

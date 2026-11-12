@@ -79,6 +79,23 @@ def _pe_direito_nivel(m) -> dict:
 _ESCALA_GEOM = 1.0
 
 
+def _tipos(m, *nomes) -> list:
+    """
+    by_type tolerante a schema antigo.
+
+    IFC2X3 nao tem IfcPipeSegment, IfcPipeFitting nem IfcDuctSegment: by_type
+    levanta RuntimeError, e o modelo inteiro deixava de ser conferido — a
+    VIVIENDA (IFC2X3) morria com excecao em vez de dar relatorio.
+    """
+    achados = []
+    for nome in nomes:
+        try:
+            achados.extend(m.by_type(nome))
+        except RuntimeError:          # entidade nao existe neste schema
+            continue
+    return achados
+
+
 def conferir(caminho: str) -> dict:
     global _ESCALA_GEOM
     from unidades import escala_do_ifc
@@ -101,12 +118,12 @@ def conferir(caminho: str) -> dict:
     # Modelo de instalacao (hidraulica, eletrica, HVAC) nao tem parede nem
     # estrutura: sem esta trava, ele passaria com 0 paredes e o orcamento
     # sairia R$ 0,00 sem ninguem perceber.
-    tubos = list(m.by_type("IfcPipeSegment"))
-    conexoes = (list(m.by_type("IfcPipeFitting")) + list(m.by_type("IfcValve"))
-                + list(m.by_type("IfcDuctSegment")))
+    tubos = _tipos(m, "IfcPipeSegment", "IfcFlowSegment")
+    conexoes = _tipos(m, "IfcPipeFitting", "IfcValve", "IfcDuctSegment",
+                      "IfcFlowFitting")
     # IfcSanitaryTerminal e IfcWasteTerminal SAO subtipos de IfcFlowTerminal:
     # somar os tres conta o mesmo aparelho duas ou tres vezes.
-    aparelhos = list(m.by_type("IfcFlowTerminal")) + list(m.by_type("IfcTank"))
+    aparelhos = _tipos(m, "IfcFlowTerminal", "IfcTank")
     if not (paredes or lajes or pilares or vigas):
         if tubos or conexoes or aparelhos:
             achados.append(_achado(
@@ -338,10 +355,23 @@ def _geom(p) -> dict:
     try:
         cfg = ifcopenshell.geom.settings()
         cfg.set("use-world-coords", True)
-        verts = ifcopenshell.geom.create_shape(cfg, p).geometry.verts
+        # Body, nao Axis: a representacao "Axis" e uma curva de 2 pontos e
+        # create_shape nela devolve geometria sem area.
+        rep = None
+        if p.Representation:
+            for r in p.Representation.Representations:
+                if r.RepresentationIdentifier in ("Body", "Facetation"):
+                    rep = r
+                    break
+        # o Shape precisa continuar vivo durante a leitura: em temporario, o
+        # buffer e coletado e verts volta vazio (parede medida = 0,0 m2).
+        shp = ifcopenshell.geom.create_shape(cfg, p, repr=rep) if rep is not None else None
         import numpy as np
-        a = np.array(verts, dtype=float).reshape(-1, 3)
-        med = retangulo_da_parede(a, _ESCALA_GEOM)
+        if shp is None:
+            med = {}
+        else:
+            a = np.array(shp.geometry.verts, dtype=float).reshape(-1, 3)
+            med = retangulo_da_parede(a, _ESCALA_GEOM)
     except Exception:                                   # noqa: BLE001
         med = {}
     _cache_med[p.GlobalId] = med
@@ -363,9 +393,9 @@ def _area_planta(laje) -> float:
     try:
         cfg = ifcopenshell.geom.settings()
         cfg.set("use-world-coords", True)
-        verts = ifcopenshell.geom.create_shape(cfg, laje).geometry.verts
+        shp = ifcopenshell.geom.create_shape(cfg, laje)   # Shape vivo
         import numpy as np
-        a = np.array(verts, dtype=float).reshape(-1, 3)
+        a = np.array(shp.geometry.verts, dtype=float).reshape(-1, 3)
         return float((a[:, 0].max() - a[:, 0].min()) *
                      (a[:, 1].max() - a[:, 1].min()))
     except Exception:                                   # noqa: BLE001

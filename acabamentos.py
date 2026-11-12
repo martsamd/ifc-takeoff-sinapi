@@ -72,7 +72,10 @@ def _cfg():
 
 
 def _malha(el):
-    g = ifcopenshell.geom.create_shape(_cfg(), el).geometry
+    # o Shape tem de continuar vivo: create_shape(...).geometry num temporario
+    # e coletado antes da leitura e devolve buffer vazio.
+    shp = ifcopenshell.geom.create_shape(_cfg(), el)
+    g = shp.geometry
     return np.array(g.verts, dtype=float).reshape(-1, 3)
 
 
@@ -86,7 +89,8 @@ def area_planta(el) -> float:
     baixo, o que for maior) é a área da superfície horizontal, e as faces
     verticais não entram.
     """
-    g = ifcopenshell.geom.create_shape(_cfg(), el).geometry
+    shp = ifcopenshell.geom.create_shape(_cfg(), el)
+    g = shp.geometry
     v = np.array(g.verts, dtype=float).reshape(-1, 3)
     f = np.array(g.faces, dtype=int).reshape(-1, 3)
     a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
@@ -104,6 +108,8 @@ def area_planta(el) -> float:
 def area_painel(el) -> float:
     """Área de um painel vertical: produto das duas maiores dimensões."""
     v = _malha(el)
+    if v.size == 0:                   # painel sem geometria: 0, nao excecao
+        return 0.0
     d = sorted(np.ptp(v, axis=0), reverse=True)
     return float(d[0] * d[1])
 

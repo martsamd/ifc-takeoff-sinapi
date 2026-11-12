@@ -94,8 +94,8 @@ def _medidas(el, settings) -> tuple[float, float]:
     media dos vertices da ponta ate o eixo.
     """
     import numpy as np
-    v = np.array(ifcopenshell.geom.create_shape(settings, el).geometry.verts,
-                 dtype=float).reshape(-1, 3)
+    _shp = ifcopenshell.geom.create_shape(settings, el)    # Shape vivo
+    v = np.array(_shp.geometry.verts, dtype=float).reshape(-1, 3)
     c = v - v.mean(0)
     # eixo = direcao de maior variancia
     _, _, vt = np.linalg.svd(c, full_matrices=False)
