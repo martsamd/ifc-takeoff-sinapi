@@ -89,6 +89,30 @@ FUNCAO_PADROES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 # ---------------------------------------------------------------------------
+# Laje de pavimento. O IFC4 não tem classe de rodovia: o exportador modela a
+# camada de pavimento como IfcSlab com ObjectType pavement|subgrade|subgradebed|
+# core e PredefinedType None. O motor lia toda IfcSlab como laje de edifício e
+# orçava rodovia como edificação — R$ 398.885,61 para uma cena de pavimento,
+# com o gate aprovando.
+# ---------------------------------------------------------------------------
+TOKENS_PAVIMENTO = {"pavement", "subgrade", "subgradebed", "core", "course",
+                    "road", "asphalt", "pavimento", "subleito", "leito"}
+
+
+def classificar_laje(object_type: str = "", predefined_type: str = "",
+                     nome: str = "") -> str:
+    """'pavimento' quando a laje é camada de rodovia; 'laje' caso contrário."""
+    for campo in (object_type, predefined_type, nome):
+        n = _norm(campo)
+        if not n:
+            continue
+        if set(n.split()) & TOKENS_PAVIMENTO:
+            return "pavimento"
+        if any(k in n for k in ("pavimento", "subleito", "asfalto")):
+            return "pavimento"
+    return "laje"
+
+# ---------------------------------------------------------------------------
 # Padrões por nome de material. Ordem = desempate em caso de empate de espessura.
 # terceiro item: True quando o sistema é aproximação da composição SINAPI.
 # ---------------------------------------------------------------------------

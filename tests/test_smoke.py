@@ -125,7 +125,11 @@ class TestIFC2X3(unittest.TestCase):
 
     @unittest.skipUnless(VIVIENDA.exists(), "VIVIENDA.ifc ausente no clone")
     def test_ifc2x3_walls_are_measured(self):
-        out = run("analitico.py", str(self.VIVIENDA), timeout=600)
+        # --forcar de proposito: a VIVIENDA é BLOQUEADA pelo gate
+        # (ESTRUTURA_SEM_VOLUME), e desde que o gate passou a valer na CLI o
+        # orçamento só sai sob declaração explícita. Este teste fixa a MEDIÇÃO
+        # das paredes, não o veredito.
+        out = run("analitico.py", str(self.VIVIENDA), "--forcar", timeout=600)
         self.assertEqual(out.returncode, 0, out.stderr[-1200:])
         # O custo caiu de R$ 98.916,73 para R$ 5.204,60 quando o sistema
         # construtivo passou a decidir a composição. As paredes da VIVIENDA são
@@ -259,6 +263,37 @@ class TestFuncaoDaParede(unittest.TestCase):
         d = sistemas.decidir([("Concrete - Cast In Situ", 15.0)], 15.0,
                              area_m2=40.0, funcao="cisalhamento")
         self.assertIsNone(d.codigo)
+
+
+class TestGateExecutado(unittest.TestCase):
+    """O gate tem de bloquear de verdade, não só imprimir 'exit 2'.
+
+    Antes, conferencia.py saía com exit 2 e analitico.py orçava o mesmo arquivo
+    — e o Quickstart do README ensina a rodar os dois em sequência. O bloqueio
+    não bloqueava nada, e o número saía.
+    """
+
+    def test_blocked_model_is_not_priced_by_the_cli(self):
+        out = run("analitico.py", "casa_completa.ifc")      # portas sem vão
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("NAO ORCADO", out.stdout)
+        self.assertNotIn("custo direto", out.stdout)
+
+    def test_forcar_prices_a_blocked_model(self):
+        # O risco existe, mas tem de ser escolhido, não herdado do default.
+        out = run("analitico.py", "casa_completa.ifc", "--forcar")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("custo direto", out.stdout)
+
+    def test_refusal_is_a_message_not_a_traceback(self):
+        out = run("analitico.py", "validacao/example.ifc")
+        self.assertEqual(out.returncode, 2, out.stdout[-600:] + out.stderr[-600:])
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertIn("NAO ORCADO", out.stdout)
+
+    def test_sem_quantitativo_keeps_the_valueerror_contract(self):
+        import analitico
+        self.assertTrue(issubclass(analitico.SemQuantitativo, ValueError))
 
 
 if __name__ == "__main__":

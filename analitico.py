@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from decimal import Decimal
 
 import sistemas
@@ -46,6 +47,10 @@ SISTEMA_ROTULO = {
     "celular": "alvenaria de bloco de concreto celular",
     "drywall": "parede drywall (gesso acartonado, estrutura metalica)",
 }
+
+
+class SemQuantitativo(ValueError):
+    """Modelo lido e sem nada orçável. Não é falha do código: é veredito."""
 
 
 def _verga_do_grupo(g: Grupo) -> float:
@@ -172,8 +177,9 @@ def orcar(ifc: str, uf: str = "SP", bdi_pct: Decimal = Decimal("25"),
 
     if not itens:
         # orçamento de zero reais não é orçamento: é falha de leitura disfarçada
-        raise ValueError("o modelo não tem quantitativo aproveitável — "
-                         "verifique unidade, área de parede e tipos de elemento")
+        raise SemQuantitativo(
+            "o modelo não tem quantitativo aproveitável — verifique unidade, "
+            "área de parede e tipos de elemento")
 
     direto = sum(Decimal(str(i["total"])) for i in itens)
     bdi = direto * bdi_pct / 100
@@ -203,9 +209,35 @@ if __name__ == "__main__":
     ap.add_argument("--uf", default="SP")
     ap.add_argument("--bdi", type=float, default=25)
     ap.add_argument("--ficha")
+    ap.add_argument("--forcar", action="store_true",
+                    help="orcar mesmo com bloqueio da conferencia")
     a = ap.parse_args()
     fj = json.loads(open(a.ficha, encoding="utf-8").read()) if a.ficha else None
-    o = orcar(a.ifc, a.uf, Decimal(str(a.bdi)), fj, verbose=True)
+
+    # O gate roda de verdade. Antes, conferencia.py saia com exit 2 e este
+    # script orcava o mesmo arquivo: o Quickstart do README manda rodar os dois
+    # em sequencia, entao o bloqueio nao bloqueava nada.
+    from conferencia import conferir
+    try:
+        conf = conferir(a.ifc)
+    except Exception as e:                                   # noqa: BLE001
+        print(f"nao foi possivel conferir o arquivo: {type(e).__name__}: {e}")
+        sys.exit(3)
+    if conf.get("bloqueia") and not a.forcar:
+        bloq = [x for x in conf.get("achados", []) if x["nivel"] == "BLOQUEIA"]
+        print(f"NAO ORCADO: a conferencia bloqueou este arquivo "
+              f"({len(bloq)} bloqueio(s)).")
+        for x in bloq:
+            print(f"  [{x['codigo']}] {x['achado']}")
+            print(f"      {x['porque']}")
+        print("\nPara orcar mesmo assim: --forcar")
+        sys.exit(2)
+
+    try:
+        o = orcar(a.ifc, a.uf, Decimal(str(a.bdi)), fj, verbose=True)
+    except SemQuantitativo as e:
+        print(f"\nNAO ORCADO: {e}")
+        sys.exit(2)
     print(f"\n{o['obra']} - {o['referencia']}")
     for g in o["grupos"]:
         print(f"  {g['nome']:<26} {g['paredes']} paredes {g['area_bruta']:>7.2f} m2  "

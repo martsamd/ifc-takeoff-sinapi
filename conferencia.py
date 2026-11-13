@@ -190,6 +190,27 @@ def conferir(caminho: str) -> dict:
             "tem mapeada.",
             "orcar a cobertura a parte, com composicao de telha e madeira"))
 
+    # 2c. laje de pavimento: rodovia nao e edificacao ------------------------
+    # IFC4 nao tem classe de rodovia: o exportador modela a camada de pavimento
+    # como IfcSlab com ObjectType pavement|subgrade|subgradebed|core e
+    # PredefinedType None. Sem esta trava a rodovia era orcada como edificacao
+    # (concreto + forma de madeira + aco CA-50) e o gate aprovava: R$ 398.885,61.
+    from sistemas import classificar_laje
+    pavimento = [s for s in lajes
+                 if classificar_laje(getattr(s, "ObjectType", "") or "",
+                                     getattr(s, "PredefinedType", "") or "",
+                                     getattr(s, "Name", "") or "") == "pavimento"]
+    if pavimento:
+        achados.append(_achado(
+            BLOQUEIA, "LAJE_DE_PAVIMENTO",
+            f"{len(pavimento)} laje(s) com ObjectType de pavimento "
+            f"({len(lajes)} IfcSlab no total)",
+            "IFC4 nao tem classe de rodovia: a camada de pavimento vem como "
+            "IfcSlab e seria precificada como laje de edificio — concreto, forma "
+            "e aco de estrutura aplicados a uma rodovia.",
+            "este modelo nao e de edificacao: orcar por orcamento rodoviario "
+            "(SICRO), nao por SINAPI de edificacao"))
+
     # 3. portas/janelas existem e o modelo nao abre vao ---------------------
     if portas + janelas and not vaos:
         achados.append(_achado(
