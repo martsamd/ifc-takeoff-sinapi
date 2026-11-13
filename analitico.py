@@ -141,6 +141,16 @@ def orcar(ifc: str, uf: str = "SP", bdi_pct: Decimal = Decimal("25"),
                                g.nome_tipo, funcao)
         for aviso in dec.avisos:
             pendentes.append(f"{g.nome} - {aviso}")
+        # Vão que engole a parede indica abertura medida ou vinculada errado, e
+        # vale tanto para grupo orçado quanto recusado: num caso a parede é
+        # suborçada, no outro o motivo da recusa fica escondido atrás disso.
+        if g.paredes_vao_excedido:
+            pendentes.append(
+                f"{g.nome} - {g.paredes_vao_excedido} parede(s) com vao maior que "
+                f"a propria area ({g.area_vao_excedido:.1f} m2 de excesso) — "
+                f"abertura medida ou vinculada errada; a area liquida do grupo "
+                f"sai subestimada e a parede e suborcada")
+
         cod = dec.codigo
         if cod is None:
             pendentes.append(f"{g.nome} - {area:.1f} m2 NAO ORCADOS: {dec.motivo}")

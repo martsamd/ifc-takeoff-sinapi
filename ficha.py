@@ -80,6 +80,8 @@ class Grupo:
     vaos_detectados: int = 0
     vaos_presumidos: int = 0
     sem_medida: int = 0            # paredes sem área: geometria não mediu
+    paredes_vao_excedido: int = 0  # paredes com vão maior que a própria área
+    area_vao_excedido: float = 0.0
     vaos: list = field(default_factory=list)      # medidas reais do modelo
     acabamento: dict = field(default_factory=lambda: dict(PADRAO_ACABAMENTO))
     materiais: list = field(default_factory=list)   # [(nome_material, espessura_cm)]
@@ -242,10 +244,20 @@ def detectar(caminho_ifc: str) -> list[Grupo]:
             g.sem_medida += 1
         if esp and g.espessura_cm is None:
             g.espessura_cm, g.origem_espessura = esp, origem_esp
+        area_vaos_parede = 0.0
         for v in vaos.get(w.GlobalId, []):
-            g.area_vaos += v["largura_m"] * v["altura_m"]
+            medidas_v = v["largura_m"] * v["altura_m"]
+            g.area_vaos += medidas_v
+            area_vaos_parede += medidas_v
             g.vaos_detectados += 1
             g.vaos.append(v)
+        # Parede por parede: vão maior que a própria parede é leitura errada de
+        # abertura, e no total do grupo o estouro se dilui e passa despercebido.
+        # No Ifc4_Revit_ARC uma parede de 41,62 m² recebe 84,2 m² de vão; o grupo
+        # fica com área líquida menor do que deveria e a parede é suborçada.
+        if area > 0 and area_vaos_parede > area * 1.02:
+            g.paredes_vao_excedido += 1
+            g.area_vao_excedido += area_vaos_parede - area
 
     # porta e janela sem abertura modelada: presume o padrão e registra como tal
     presumidos = [o for o in f.by_type("IfcDoor") + f.by_type("IfcWindow")
