@@ -29,7 +29,8 @@ import ifcopenshell
 import ifcopenshell.geom
 import numpy as np
 
-from geometria import medidas_da_abertura, retangulo_da_parede
+from geometria import (medidas_da_abertura, medidas_do_elemento,
+                       retangulo_da_parede, vertices_mundo)
 from unidades import escala_do_ifc
 
 JUNTA_CM = 1.0
@@ -68,58 +69,17 @@ def ancoragem(fck: float = 25, phi_mm: float = 10.0, gancho: bool = False) -> di
 
 
 def _vertices_mundo(f, elemento) -> np.ndarray | None:
-    cfg = ifcopenshell.geom.settings()
-    cfg.set("use-world-coords", True)
-    try:
-        shp = ifcopenshell.geom.create_shape(cfg, elemento)
-    except Exception:                              # noqa: BLE001
-        return None
-    v = np.array(shp.geometry.verts, dtype=float)
-    return v.reshape(-1, 3) if v.size else None
+    """Reexporta geometria.vertices_mundo — a medição não mora neste módulo."""
+    return vertices_mundo(elemento)
 
 
 def _medidas_da_abertura(abertura, escala: float = 1.0) -> tuple[float, float] | None:
+    """Reexporta geometria.medidas_do_elemento (ver docstring lá).
+
+    Ficou como alias porque o plano de fiadas sempre chamou por este nome; a
+    lógica é uma só, em geometria.py, para orçamento e plano não divergirem.
     """
-    Largura e altura do vão em METROS, em três tentativas, da mais barata à
-    mais cara:
-
-      1. atributo do próprio elemento (IfcDoor/IfcWindow têm OverallWidth/Height)
-      2. quantidades do elemento (Qto_OpeningBaseQuantities)
-      3. geometria em coordenadas de mundo
-
-    Só a geometria já vem em metros; atributo e quantidade vêm na unidade do
-    arquivo e por isso levam a escala.
-
-    A terceira tentativa não é luxo. A CoordinationView 2.0 do Revit não exporta
-    nenhuma IfcQuantity: sem medir a geometria, este modelo de 49 aberturas
-    devolvia zero vãos, a parede aparecia inteira e o orçamento fechava bonito
-    e errado.
-    """
-    larg = getattr(abertura, "OverallWidth", None)
-    alt = getattr(abertura, "OverallHeight", None)
-
-    if not (larg and alt):
-        for rel in getattr(abertura, "IsDefinedBy", []) or []:
-            qto = getattr(rel, "RelatingPropertyDefinition", None)
-            if qto is None or not qto.is_a("IfcElementQuantity"):
-                continue
-            for q in qto.Quantities:
-                nome = (q.Name or "").lower()
-                if q.is_a("IfcQuantityLength"):
-                    if "width" in nome:
-                        larg = q.LengthValue
-                    if "height" in nome:
-                        alt = q.LengthValue
-    if larg and alt:
-        return float(larg) * escala, float(alt) * escala
-
-    f = getattr(abertura, "file", None)
-    if f is None:
-        return None
-    v = _vertices_mundo(f, abertura)
-    if v is None:
-        return None
-    return medidas_da_abertura(v, escala)
+    return medidas_do_elemento(abertura, escala)
 
 
 def extrair_paredes(caminho_ifc: str) -> list[dict]:
@@ -400,7 +360,7 @@ def vergas(vaos: list[dict], fck: float = 25, phi_mm: float = 10.0,
 
 
 def plano_completo(caminho_ifc: str) -> dict:
-    from ficha import BLOCO_POR_ESPESSURA
+    from alvenaria import BLOCO_POR_ESPESSURA
 
     f = ifcopenshell.open(caminho_ifc)
     escala, _ = escala_do_ifc(f)

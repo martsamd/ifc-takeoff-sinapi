@@ -412,23 +412,38 @@ class TestVaosNaUnidadeDoArquivo(unittest.TestCase):
     """
 
     def test_escala_chega_na_medida_do_vao(self):
-        import execucao
+        import geometria
         import ficha
         vistas = []
-        original = execucao._medidas_da_abertura
+        original = geometria.medidas_do_elemento
 
         def espiao(abertura, escala=1.0):
             vistas.append(escala)
             return original(abertura, escala)
 
-        execucao._medidas_da_abertura = espiao
+        geometria.medidas_do_elemento = espiao
         try:
             ficha.detectar(str(Path(__file__).resolve().parents[1] / "casa_vaos.ifc"))
         finally:
-            execucao._medidas_da_abertura = original
+            geometria.medidas_do_elemento = original
         self.assertTrue(vistas, "nenhum vão medido: o teste não exercitou nada")
         self.assertTrue(all(isinstance(e, float) and e > 0 for e in vistas),
                         f"escala não repassada: {vistas[:5]}")
+
+    def test_o_ciclo_ficha_execucao_nao_existe_mais(self):
+        """ficha e execucao não podem se importar: foi essa junta que escondeu
+        o bug da escala, com um lazy import mascarando a dependência."""
+        import subprocess
+        import sys
+        raiz = str(Path(__file__).resolve().parents[1])
+        for modulo, proibido in (("ficha", "execucao"), ("execucao", "ficha")):
+            r = subprocess.run(
+                [sys.executable, "-c",
+                 f"import sys, {modulo}; print('{proibido}' in sys.modules)"],
+                cwd=raiz, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr[-600:])
+            self.assertEqual(r.stdout.strip(), "False",
+                             f"importar {modulo} ainda arrasta {proibido}")
 
     def test_area_liquida_nunca_excede_a_bruta(self):
         # invariante de sanidade que o bug violava em ordem de grandeza

@@ -23,6 +23,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+# espessura da parede (cm) -> bloco cerâmico correspondente.
+# Mora aqui, e não em ficha.py: o plano de fiadas (execucao.py) e o orçamento
+# (ficha.py) precisam da mesma tabela, e enquanto ela viveu na ficha o
+# execucao importava a ficha dentro de função para não fechar ciclo.
+BLOCO_POR_ESPESSURA = {9: "9x19x29", 14: "14x19x29", 19: "19x19x39"}
+
 # dimensões nominais do bloco cerâmico mais comum em São Paulo (cm)
 BLOCOS = {
     "9x19x29":  {"largura": 9.0,  "altura": 19.0, "comprimento": 29.0},

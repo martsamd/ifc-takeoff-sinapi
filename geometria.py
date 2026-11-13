@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import math
 
+import ifcopenshell
+import ifcopenshell.geom
 import numpy as np
 
 LIMITE_ESPESSURA_M = 2.0     # parede mais grossa que isso não existe
@@ -98,6 +100,61 @@ def retangulo_da_parede(vertices: np.ndarray, escala: float = 1.0) -> dict:
         if alternativo and alternativo["espessura"] <= LIMITE_ESPESSURA_M:
             return alternativo
     return med
+
+
+def medidas_do_elemento(elemento, escala: float = 1.0) -> tuple[float, float] | None:
+    """
+    Largura e altura de um vão, em METROS, em três tentativas — da mais barata
+    à mais cara:
+
+      1. atributo do próprio elemento (IfcDoor/IfcWindow têm OverallWidth/Height)
+      2. quantidades do elemento (Qto_OpeningBaseQuantities)
+      3. geometria em coordenadas de mundo
+
+    Só a geometria já vem em metros; atributo e quantidade vêm na unidade do
+    arquivo e por isso levam a escala.
+
+    Mora aqui, e não em execucao.py, porque é MEDIÇÃO: quem orça e quem faz o
+    plano de fiadas precisam do mesmo número, e enquanto esta função viveu no
+    módulo de execução, ficha.py importava execucao.py e execucao.py importava
+    ficha.py — ciclo escondido dentro de funções. Foi essa junta que deixou
+    passar a escala ausente: vão em mm² em modelo de milímetro, parede saindo do
+    orçamento sem aviso.
+    """
+    larg = getattr(elemento, "OverallWidth", None)
+    alt = getattr(elemento, "OverallHeight", None)
+
+    if not (larg and alt):
+        for rel in getattr(elemento, "IsDefinedBy", []) or []:
+            qto = getattr(rel, "RelatingPropertyDefinition", None)
+            if qto is None or not qto.is_a("IfcElementQuantity"):
+                continue
+            for q in qto.Quantities:
+                nome = (q.Name or "").lower()
+                if q.is_a("IfcQuantityLength"):
+                    if "width" in nome:
+                        larg = q.LengthValue
+                    if "height" in nome:
+                        alt = q.LengthValue
+    if larg and alt:
+        return float(larg) * escala, float(alt) * escala
+
+    v = vertices_mundo(elemento)
+    if v is None:
+        return None
+    return medidas_da_abertura(v, escala)
+
+
+def vertices_mundo(elemento) -> np.ndarray | None:
+    """Vértices da geometria em coordenadas de mundo, já em metros."""
+    cfg = ifcopenshell.geom.settings()
+    cfg.set("use-world-coords", True)
+    try:
+        shp = ifcopenshell.geom.create_shape(cfg, elemento)
+    except Exception:                              # noqa: BLE001
+        return None
+    v = np.array(shp.geometry.verts, dtype=float)
+    return v.reshape(-1, 3) if v.size else None
 
 
 def medidas_da_abertura(vertices: np.ndarray, escala: float = 1.0) -> tuple[float, float] | None:

@@ -27,8 +27,10 @@ import numpy as _np
 
 from unidades import escala_do_ifc
 
+import alvenaria
+
 # espessura (cm) -> bloco cerâmico correspondente
-BLOCO_POR_ESPESSURA = {9: "9x19x29", 14: "14x19x29", 19: "19x19x39"}
+BLOCO_POR_ESPESSURA = alvenaria.BLOCO_POR_ESPESSURA
 
 PADRAO_ACABAMENTO = {
     "chapisco": 2,      # faces com chapisco
@@ -158,7 +160,7 @@ def _vaos_por_parede(f, escala: float = 1.0) -> dict[str, list[dict]]:
     O que não tem medida em nenhum dos três níveis vira 'presumido' e é
     contado, para não passar como medido.
     """
-    from execucao import _medidas_da_abertura
+    from geometria import medidas_do_elemento
 
     saida: dict[str, list[dict]] = {}
     for rel in getattr(f, "by_type", lambda *_: [])(("IfcRelVoidsElement")) or []:
@@ -166,7 +168,7 @@ def _vaos_por_parede(f, escala: float = 1.0) -> dict[str, list[dict]]:
         abertura = getattr(rel, "RelatedOpeningElement", None)
         if parede is None or abertura is None:
             continue
-        medidas = _medidas_da_abertura(abertura, escala)
+        medidas = medidas_do_elemento(abertura, escala)
         if not medidas:
             continue
         larg, alt = medidas
