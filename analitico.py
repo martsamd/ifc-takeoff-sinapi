@@ -111,7 +111,9 @@ def orcar(ifc: str, uf: str = "SP", bdi_pct: Decimal = Decimal("25"),
         # bloco cerâmico pela espessura mais próxima — uma parede de drywall de
         # 12,5 cm saía como bloco 14x19x29, sem alerta.
         tem_vao = bool(g.vaos or g.vaos_presumidos)
-        dec = sistemas.decidir(g.materiais, g.espessura_cm, tem_vao, area, g.nome_tipo)
+        funcao = sistemas.classificar_funcao(g.predefined, g.nome_tipo, g.nome)
+        dec = sistemas.decidir(g.materiais, g.espessura_cm, tem_vao, area,
+                               g.nome_tipo, funcao)
         for aviso in dec.avisos:
             pendentes.append(f"{g.nome} - {aviso}")
         cod = dec.codigo

@@ -82,6 +82,7 @@ class Grupo:
     acabamento: dict = field(default_factory=lambda: dict(PADRAO_ACABAMENTO))
     materiais: list = field(default_factory=list)   # [(nome_material, espessura_cm)]
     nome_tipo: str = ""                              # ObjectType / nome do IfcWallType
+    predefined: str = ""                             # IfcWall.PredefinedType
 
     @property
     def area_liquida(self) -> float:
@@ -226,6 +227,8 @@ def detectar(caminho_ifc: str) -> list[Grupo]:
             g.materiais = _materiais_da_parede(w)
         if not g.nome_tipo:
             g.nome_tipo = _nome_do_tipo(w)
+        if not g.predefined:
+            g.predefined = getattr(w, "PredefinedType", "") or ""
         g.area_bruta += area
         if area <= 0:
             # parede contada e nao medida: nao pode virar 0,0 m2 em silencio

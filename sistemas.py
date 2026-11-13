@@ -66,6 +66,29 @@ SEM_COMPOSICAO = {
 }
 
 # ---------------------------------------------------------------------------
+# Função da parede. Não é sistema construtivo: é para que a parede serve.
+# O motor lia toda IfcWall como vedação — um muro de arrimo (IfcWall com
+# PredefinedType RETAININGWALL) recebia composição de alvenaria de bloco, que é
+# um erro de 3 a 5x no preço, e comum em casa com terreno inclinado.
+# ---------------------------------------------------------------------------
+FUNCOES_NAO_ORCAVEIS = {
+    "arrimo": ("muro de arrimo: exige concreto armado, fôrma, drenagem e "
+               "impermeabilização — composição de alvenaria seria erro de ordem "
+               "de grandeza. Orçar por projeto estrutural"),
+    "cortina": ("parede de contenção/cortina: estrutura de contenção, não vedação. "
+                "Orçar por projeto estrutural"),
+    "cisalhamento": ("parede de cisalhamento (shear wall): concreto armado "
+                     "estrutural, não alvenaria"),
+}
+
+FUNCAO_PADROES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("arrimo", ("retainingwall", "retaining", "arrimo", "muro de arrimo",
+                "contencao", "contenção", "gravity wall")),
+    ("cortina", ("cortina", "diaphragm", "contention", "sheet pile")),
+    ("cisalhamento", ("shear", "cisalhamento")),
+)
+
+# ---------------------------------------------------------------------------
 # Padrões por nome de material. Ordem = desempate em caso de empate de espessura.
 # terceiro item: True quando o sistema é aproximação da composição SINAPI.
 # ---------------------------------------------------------------------------
@@ -160,10 +183,29 @@ def _codigo(sistema: str, esp: float | None, tem_vao: bool,
     return cod, f"composição {cod}, espessura {alvo:.1f} cm"
 
 
+def classificar_funcao(predefined_type: str, nome_tipo: str = "",
+                       nome_parede: str = "") -> str:
+    """Função da parede: 'vedacao', 'arrimo', 'cortina', 'cisalhamento'.
+
+    Lê o PredefinedType (IFC4 traz RETAININGWALL, SHEAR, PARTITIONING) e, quando
+    ele é None — metade dos exports reais —, o nome do tipo e da parede.
+    """
+    campos = [_norm(predefined_type), _norm(nome_tipo), _norm(nome_parede)]
+    for funcao, chaves in FUNCAO_PADROES:
+        for campo in campos:
+            if campo and any(k in campo for k in chaves):
+                return funcao
+    return "vedacao"
+
+
 def decidir(materiais: list[tuple[str, float]], espessura_cm: float | None,
             tem_vao: bool = False, area_m2: float | None = None,
-            nome_tipo: str = "") -> Decisao:
+            nome_tipo: str = "", funcao: str = "vedacao") -> Decisao:
     """Fonte da verdade do módulo: sistema -> composição, ou recusa declarada."""
+    if funcao in FUNCOES_NAO_ORCAVEIS:
+        return Decisao(funcao, None, FUNCOES_NAO_ORCAVEIS[funcao],
+                       f"(função: {funcao})")
+
     sistema, material, aprox = classificar(materiais)
     avisos: list[str] = []
 

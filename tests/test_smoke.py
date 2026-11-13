@@ -222,5 +222,44 @@ class TestSistemaConstrutivo(unittest.TestCase):
         self.assertEqual(d.sistema, "ceramico")
 
 
+class TestFuncaoDaParede(unittest.TestCase):
+    """Função não é sistema construtivo: é para que a parede serve.
+
+    O motor lia toda IfcWall como vedação. Muro de arrimo (IfcWall com
+    PredefinedType RETAININGWALL) recebia composição de alvenaria de bloco —
+    erro de ordem de grandeza, e comum em casa com terreno inclinado.
+    """
+
+    def test_predefined_type_retainingwall_is_arrimo(self):
+        import sistemas
+        self.assertEqual(sistemas.classificar_funcao("RETAININGWALL"), "arrimo")
+
+    def test_name_fallback_when_predefined_is_none(self):
+        # Metade dos exports reais não preenche PredefinedType.
+        import sistemas
+        self.assertEqual(
+            sistemas.classificar_funcao("", "Muro de Arrimo - fundo do lote"), "arrimo")
+
+    def test_partitioning_wall_is_still_priceable(self):
+        import sistemas
+        d = sistemas.decidir([("Masonry - Brick", 14.0)], 14.0, area_m2=30.0,
+                             funcao=sistemas.classificar_funcao("PARTITIONING"))
+        self.assertEqual(d.codigo, "103346")
+
+    def test_retaining_wall_is_refused_not_priced_as_masonry(self):
+        import sistemas
+        d = sistemas.decidir([("Masonry - Brick", 20.0)], 20.0, area_m2=40.0,
+                             funcao="arrimo")
+        self.assertIsNone(d.codigo)
+        self.assertEqual(d.sistema, "arrimo")
+        self.assertIn("arrimo", d.motivo)
+
+    def test_shear_wall_is_refused(self):
+        import sistemas
+        d = sistemas.decidir([("Concrete - Cast In Situ", 15.0)], 15.0,
+                             area_m2=40.0, funcao="cisalhamento")
+        self.assertIsNone(d.codigo)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
