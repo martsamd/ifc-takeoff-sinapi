@@ -9,7 +9,7 @@ Most takeoff scripts answer "how many m² of wall?". The expensive mistake in co
 Read, IFC → priced budget, no Revit licence required:
 
 - **IFC** from Revit, ArchiCAD or Tekla (plain text, `pip install ifcopenshell`)
-- **Gate** — 13 checks, exit code `2` means *do not price this file*
+- **Gate** — 15 checks, exit code `2` means *do not price this file*
 - **Quantities** — measured from the model, declared `IfcQuantity` preferred when it exists
 - **Unit prices** — SINAPI per state (27 UFs), cached and dated
 - **Budget** — direct cost + BDI, one line per wall type, pendencies printed outside the total
@@ -51,11 +51,12 @@ Every number below comes from a command in this repository:
 | case | command | result |
 |---|---|---|
 | 5 walls, 4×14 cm + 1×9 cm | `python execucao.py casa_tipos.ifc` | **1,864 blocks** of 14×19×29 / 9×19×29 |
-| same model, priced in SP | `python analitico.py casa_tipos.ifc --uf SP` | **R$ 42,179.53** direct · **R$ 52,724.41** with 25% BDI |
-| same model, priced in RJ | `--uf RJ` | **R$ 47,270.98** — the state index alone is **+12.07%** |
+| same model, priced in SP | `python analitico.py casa_tipos.ifc --uf SP` | **R$ 41,681.91** direct · **R$ 52,102.39** with 25% BDI |
+| same model, priced in RJ | `--uf RJ` | **R$ 46,735.90** — the state index alone is **+12.13%** |
 | model with a door but no opening | `python conferencia.py casa_completa.ifc` | **exit 2**: `SEM_VOES` — "do not close a price with this file" |
 | model with openings linked | `python conferencia.py casa_vaos.ifc` | **exit 0**: safe to price |
-| real Revit IFC2x3 house (public sample) | `python validar.py validacao/vivienda/VIVIENDA.ifc` | 107 walls, 585.3 m², 49 openings, 12 storeys, **zero `IfcQuantity`** — everything measured from geometry |
+| real Revit IFC2x3 house (public sample) | `python validar.py validacao/vivienda/VIVIENDA.ifc` | 107 walls, 585.3 m², 48 openings, 12 storeys, **zero `IfcQuantity`** — everything measured from geometry |
+| 385 m² of 20 cm concrete wall in that model | `python analitico.py validacao/vivienda/VIVIENDA.ifc --forcar` | **R$ 77,779.79** direct — three compositions, not one: concrete `99432` m³ + formwork `102576` m² + steel `92765` kg. `--edificacao multifamiliar` (99435/102573) gives **R$ 78,964.29** |
 | architectural vs structural export of one project | `python estrutura_geom.py` on both | same concrete to **1.0% on slabs, 5.3% on columns** |
 | hydraulics, two exports of one network | `python hidraulica.py engenhaBIM-HIDRO-001.ifc` — **project export, not in this repo** | **405.5 m** of pipe in 280 segments; the declared diameter in one of the files was **30.48× the measured one** |
 
@@ -74,7 +75,7 @@ python conferencia.py casa_completa.ifc      # exit 2: openings not linked
 python analitico.py casa_tipos.ifc --uf SP --bdi 25
 python execucao.py casa_tipos.ifc            # blocks, courses, lintels, per-block plan
 
-# 3. tests (9 cases, ~10 s, no network needed)
+# 3. tests (33 cases, ~14 s, no network needed)
 python -m unittest discover -s tests -v
 
 # 4. web service: upload IFC, get a priced PDF (the gate runs before the price)
@@ -85,11 +86,12 @@ python servico/app.py            # http://127.0.0.1:8000
 
 | module | responsibility |
 |---|---|
-| `conferencia.py` | the gate: 13 checks with `BLOCK` / `ALERT` / `OK` and an exit code |
+| `conferencia.py` | the gate: 15 checks with `BLOCK` / `ALERT` / `OK` and an exit code |
 | `unidades.py`, `geometria.py` | file units decided by measurement; walls measured on their own axis (SVD), never on the bounding box |
 | `extrator.py`, `estrutura_geom.py` | quantities; concrete by closed-mesh divergence with welded vertices and dedupe by volume + centroid |
 | `alvenaria.py` | wall decomposition: block, mortar, grout, lintel channel, steel, plaster |
 | `acabamentos.py`, `hidraulica.py` | floor / ceiling / glazing from slab layers and coverings; pipe metres by diameter |
+| `sistemas.py`, `concreto.py` | wall system from material + thickness (ceramic, concrete block, structural, AAC, drywall); concrete walls priced as a composed recipe |
 | `precos.py` | SINAPI per state, local cache, dated snapshot |
 | `analitico.py`, `orcamento.py` | budget: one line per wall type, BDI, pendencies outside the total |
 | `execucao.py`, `execucao_view.py` | site instruction: courses with running bond, lintels per NBR 6118 anchorage, numbered SVG plan |
@@ -101,6 +103,7 @@ python servico/app.py            # http://127.0.0.1:8000
 - **Not a design.** Feasibility-grade quantities and cost (±25%). Sizing, reinforcement and the engineering signature stay with the engineer.
 - **Doors and windows are counted but not priced** — no composition is mapped yet; they are printed as a pendency, never as zero inside the total.
 - **Rebar is a rate** (kg/m³ by element type), not a takeoff. Where `IfcReinforcingBar` exists it is a sample: 122 drawn bars weighed 164 kg against 6,133 kg from the rate for the same 68 m³.
+- **Concrete walls carry the norm minimum, not the design.** The SINAPI has no wall-per-m² composition, so the engine composes one: concrete (m³), formwork (m², two faces), steel (kg). Steel comes from ABNT NBR 16055:2022 §17.3.1 — 0.09% vertical + 0.15% horizontal, 66% of that up to two storeys = **18.84 kg/m³** (12.43 on low-rise), 25.90 with double-face. A real design is usually heavier, so the number is a floor, and it is printed in the pendencies. Finish (estucamento) is a separate SINAPI group and is not included.
 - **Hydraulics are measured, not priced** — the engine has no pipe or fixture composition, so it reports metres per diameter for quoting.
 - **SINAPI prices are a dated snapshot** — `precos_snapshot.csv` (06/2026, 8 states, 60 rows) is
   versioned so the tests run offline; any code outside it is fetched from sinapi.eng.br and cached

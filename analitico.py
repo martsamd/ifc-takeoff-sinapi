@@ -22,6 +22,7 @@ import sys
 from decimal import Decimal
 
 import sistemas
+import concreto
 
 from extrator import extrair
 from ficha import Grupo, aplica_ficha, detectar
@@ -67,12 +68,19 @@ def _verga_do_grupo(g: Grupo) -> float:
 
 
 def orcar(ifc: str, uf: str = "SP", bdi_pct: Decimal = Decimal("25"),
-          ficha: dict | None = None, verbose: bool = False) -> dict:
+          ficha: dict | None = None, verbose: bool = False,
+          edificacao: str = "unifamiliar") -> dict:
     if uf not in ESTADOS:
         raise ValueError(f"UF inválida: {uf}")
 
     grupos = aplica_ficha(detectar(ifc), ficha or {})
     dados = extrair(ifc)
+
+    # A NBR 16055 §17.3.1 permite reduzir a armadura mínima em 34% em
+    # construção de até dois pavimentos. O número de pavimentos vem do modelo,
+    # não do default: aplicar a redução numa torre de 12 andares subestima o aço.
+    n_niveis = len(dados.get("andares") or []) or 1
+    ate_dois_pavimentos = n_niveis <= 2
 
     volume_concreto = sum(i["quantidade"] for i in dados["itens"]
                           if i["tipo"] in ("IfcSlab", "IfcColumn", "IfcBeam"))
@@ -127,6 +135,27 @@ def orcar(ifc: str, uf: str = "SP", bdi_pct: Decimal = Decimal("25"),
             continue
 
         rotulo = SISTEMA_ROTULO.get(dec.sistema, dec.sistema)
+
+        if dec.composta:
+            # Parede de concreto moldada in loco: o SINAPI não tem composição
+            # por m², tem três partes. Receita composta em concreto.py.
+            try:
+                r = concreto.receita(
+                    area, g.espessura_cm, tipo=edificacao,
+                    armadura_dupla=bool((ficha or {}).get("armadura_dupla")),
+                    ate_dois_pavimentos=ate_dois_pavimentos,
+                    taxa_kg_m3=(ficha or {}).get("aco_kg_m3"))
+            except ValueError as e:
+                pendentes.append(f"{g.nome} - {area:.1f} m2 NAO ORCADOS: {e}")
+                continue
+            for etapa, codigo, desc, qtd, un in r["linhas"]:
+                linha_cod(etapa, codigo, f"{g.nome} - {desc}", qtd, un)
+            pendentes.append(f"{g.nome} - {r['ressalva']}")
+            pendentes.append(
+                f"{g.nome} - acabamento/estucamento da parede de concreto nao "
+                f"incluido (grupo SINAPI proprio)")
+            continue
+
         linha_cod("Alvenaria", cod,
                   f"{g.nome} - {rotulo}" + (" (aprox.)" if dec.aproximado else ""),
                   area, "m2")
@@ -211,6 +240,9 @@ if __name__ == "__main__":
     ap.add_argument("--ficha")
     ap.add_argument("--forcar", action="store_true",
                     help="orcar mesmo com bloqueio da conferencia")
+    ap.add_argument("--edificacao", default="unifamiliar",
+                    choices=["unifamiliar", "multifamiliar"],
+                    help="define a composicao de parede de concreto")
     a = ap.parse_args()
     fj = json.loads(open(a.ficha, encoding="utf-8").read()) if a.ficha else None
 
@@ -234,7 +266,8 @@ if __name__ == "__main__":
         sys.exit(2)
 
     try:
-        o = orcar(a.ifc, a.uf, Decimal(str(a.bdi)), fj, verbose=True)
+        o = orcar(a.ifc, a.uf, Decimal(str(a.bdi)), fj, verbose=True,
+                  edificacao=a.edificacao)
     except SemQuantitativo as e:
         print(f"\nNAO ORCADO: {e}")
         sys.exit(2)

@@ -41,7 +41,16 @@ ALERTAS — o que o motor não conseguiu tratar
    ! 1x parede de 3 cm: camada de acabamento, não alvenaria
 
 ORÇAMENTO
-   custo direto R$ 98,916.73 · com BDI R$ 123,645.91 · 27 itens
+   custo direto R$ 77,779.79 · com BDI R$ 97,224.74 · 7 itens
+   pendente: Parede 20 cm - armação pelo MÍNIMO da NBR 16055 §17.3.1 (18.8 kg/m³): armadura de projeto costuma ser maior — confirmar no projeto estrutural
+   pendente: Parede 20 cm - acabamento/estucamento da parede de concreto nao incluido (grupo SINAPI proprio)
    pendente: Parede 2 cm - 20.7 m2 de revestimento modelado como parede: nao orcado como alvenaria
+   pendente: Parede 22 cm - 11.6 m2 NAO ORCADOS: material não reconhecido: recusar em vez de assumir bloco cerâmico
    pendente: Parede 1 cm - 11.4 m2 de revestimento modelado como parede: nao orcado como alvenaria
+   pendente: Parede 21 cm - 7.9 m2 NAO ORCADOS: material não reconhecido: recusar em vez de assumir bloco cerâmico
+   pendente: Parede 35 cm - armação pelo MÍNIMO da NBR 16055 §17.3.1 (18.8 kg/m³): armadura de projeto costuma ser maior — confirmar no projeto estrutural
+   pendente: Parede 35 cm - acabamento/estucamento da parede de concreto nao incluido (grupo SINAPI proprio)
+   pendente: Parede 24 cm - 4.2 m2 NAO ORCADOS: material não reconhecido: recusar em vez de assumir bloco cerâmico
+   pendente: Parede 37 cm - 2.2 m2 NAO ORCADOS: material não reconhecido: recusar em vez de assumir bloco cerâmico
+   pendente: Parede sem tipo - 1.2 m2 NAO ORCADOS: material não reconhecido: recusar em vez de assumir bloco cerâmico
    pendente: ESTRUTURA NAO ORCADA: 39 elemento(s) de concreto (lajes/vigas/pilares) sem quantidade no IFC — medir antes de fechar o preco

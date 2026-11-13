@@ -131,15 +131,14 @@ class TestIFC2X3(unittest.TestCase):
         # das paredes, não o veredito.
         out = run("analitico.py", str(self.VIVIENDA), "--forcar", timeout=600)
         self.assertEqual(out.returncode, 0, out.stderr[-1200:])
-        # O custo caiu de R$ 98.916,73 para R$ 5.204,60 quando o sistema
-        # construtivo passou a decidir a composição. As paredes da VIVIENDA são
-        # "Concrete - Cast In Situ": antes recebiam composição de bloco
-        # cerâmico (número grande, sistema errado, sem pendência); agora são
-        # declaradas NÃO ORÇADAS. O teste fixa as duas coisas.
+        # O custo passou por três estados: R$ 98.916,73 (paredes de concreto
+        # orçadas como bloco cerâmico — número grande e sistema errado),
+        # R$ 5.204,60 (recusadas por inteiro) e agora R$ 77.779,79 com a
+        # composição composta: concretagem 99432 + fôrma 102576 + aço pela
+        # NBR 16055 §17.3.1 a 18,84 kg/m³ (12 pavimentos, sem redução).
         direto = brl(re.search(r"custo direto R\$ ([\d.,]+)", out.stdout).group(1))
-        self.assertAlmostEqual(direto, 5204.60, places=2)
-        self.assertIn("NAO ORCADOS", out.stdout)
-        self.assertNotIn("Traceback", out.stderr)
+        self.assertAlmostEqual(direto, 77779.79, places=2)
+        self.assertIn("Concretagem de parede", out.stdout)
 
     @unittest.skipUnless(VIVIENDA.exists(), "VIVIENDA.ifc ausente no clone")
     def test_ifc2x3_conference_does_not_crash(self):
@@ -192,12 +191,14 @@ class TestSistemaConstrutivo(unittest.TestCase):
         self.assertEqual(d.sistema, "steel_frame")
         self.assertIsNone(d.codigo)
 
-    def test_concrete_wall_is_refused_not_priced_as_block(self):
-        # Parede de concreto moldada in loco não tem composição por m² no
-        # SINAPI (é m³ de concretagem + armação + forma). Recusar é o correto.
+    def test_concrete_wall_uses_the_composed_recipe(self):
+        # Antes: recusada. Antes disso: orçada como bloco cerâmico. Agora usa a
+        # composição composta (concretagem + fôrma + armação da NBR 16055).
         import sistemas
         d = sistemas.decidir([("Concrete - Cast In Situ", 20.0)], 20.0, area_m2=385.0)
-        self.assertIsNone(d.codigo)
+        self.assertEqual(d.sistema, "concreto_moldado")
+        self.assertTrue(d.composta)
+        self.assertIsNotNone(d.codigo)
 
     def test_silicate_block_is_flagged_as_approximation(self):
         # Kalksandstein não é bloco vazado de concreto do SINAPI: orça pela
@@ -294,6 +295,58 @@ class TestGateExecutado(unittest.TestCase):
     def test_sem_quantitativo_keeps_the_valueerror_contract(self):
         import analitico
         self.assertTrue(issubclass(analitico.SemQuantitativo, ValueError))
+
+
+class TestParedeDeConcreto(unittest.TestCase):
+    """Parede de concreto: o SINAPI não tem composição por m², tem três partes.
+
+    Antes esta parede era orçada como bloco cerâmico (VIVIENDA: R$ 98.916,73 de
+    número plausível e sistema errado) ou recusada por inteiro (R$ 5.204,60).
+    """
+
+    def test_taxa_aco_minima_da_norma(self):
+        # NBR 16055 §17.3.1: 0,09% vertical + 0,15% horizontal, aço 7.850 kg/m³
+        import concreto
+        self.assertAlmostEqual(concreto.taxa_aco_kg_m3(ate_dois_pavimentos=False),
+                               18.84, places=2)
+
+    def test_reducao_de_dois_pavimentos(self):
+        import concreto
+        self.assertAlmostEqual(concreto.taxa_aco_kg_m3(ate_dois_pavimentos=True),
+                               12.43, places=2)
+
+    def test_armadura_dupla_aplica_vertical_nas_duas_faces(self):
+        import concreto
+        self.assertAlmostEqual(
+            concreto.taxa_aco_kg_m3(armadura_dupla=True, ate_dois_pavimentos=False),
+            25.90, places=2)
+
+    def test_receita_tem_concretagem_forma_e_aco(self):
+        import concreto
+        r = concreto.receita(100.0, 15.0, ate_dois_pavimentos=False)
+        codigos = [l[1] for l in r["linhas"]]
+        self.assertIn("99432", codigos)     # concretagem unifamiliar
+        self.assertIn("102576", codigos)    # fôrma unifamiliar
+        self.assertIn("92765", codigos)     # aço
+        self.assertAlmostEqual(r["volume_m3"], 15.0, places=2)
+        self.assertAlmostEqual(r["forma_m2"], 200.0, places=2)   # duas faces
+
+    def test_multifamiliar_usa_as_outras_composicoes(self):
+        import concreto
+        codigos = [l[1] for l in concreto.receita(100.0, 15.0, tipo="multifamiliar")["linhas"]]
+        self.assertIn("99435", codigos)
+        self.assertIn("102573", codigos)
+
+    def test_parede_sem_espessura_recusa(self):
+        import concreto
+        with self.assertRaises(ValueError):
+            concreto.receita(100.0, None)
+
+    def test_concreto_nao_e_detectado_como_bloco(self):
+        import sistemas
+        d = sistemas.decidir([("Concrete - Cast In Situ", 20.0)], 20.0, area_m2=385)
+        self.assertEqual(d.sistema, "concreto_moldado")
+        self.assertTrue(d.composta)
 
 
 if __name__ == "__main__":

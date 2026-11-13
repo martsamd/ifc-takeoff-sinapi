@@ -62,7 +62,6 @@ DRYWALL_PEQUENA_COM_VAO = "104718"   # área < 6 m², com vão
 SEM_COMPOSICAO = {
     "steel_frame": "light steel framing: sem composição SINAPI — preço por cotação de projeto",
     "wood_frame": "wood frame: sem composição SINAPI — preço por cotação de projeto",
-    "concreto_moldado": "parede de concreto moldada in loco: composição do sistema não mapeada",
 }
 
 # ---------------------------------------------------------------------------
@@ -125,6 +124,11 @@ PADROES: tuple[tuple[str, tuple[str, ...], bool], ...] = (
     ("celular", ("concreto celular", "cellular concrete", "bloco celular",
                  "aac", "sical", "ytong"), False),
     ("estrutural_concreto", ("bloco estrutural", "structural masonry"), False),
+    # Parede de concreto moldada in loco: composição COMPOSTA (concretagem em m3
+    # + fôrma em m2 + armação em kg), ver concreto.py. Antes de bloco_concreto
+    # para "Concrete - Cast In Situ" não cair como bloco.
+    ("concreto_moldado", ("cast in situ", "concrete - cast", "concreto moldado",
+                          "concrete wall", "parede de concreto", "concrete cast"), False),
     ("bloco_concreto", ("concrete block", "bloco de concreto", "bloco vazado",
                         "masonry - concrete", "betonblock"), False),
     # bloco de concreto leve (Leichtbeton) e silicato de cálcio (Kalksandstein):
@@ -153,6 +157,7 @@ class Decisao:
     material: str = ""
     aproximado: bool = False
     avisos: list[str] = field(default_factory=list)
+    composta: bool = False          # receita de várias composições (concreto)
 
     @property
     def orcavel(self) -> bool:
@@ -247,6 +252,12 @@ def decidir(materiais: list[tuple[str, float]], espessura_cm: float | None,
 
     if sistema in SEM_COMPOSICAO:
         return Decisao(sistema, None, SEM_COMPOSICAO[sistema], material, False, avisos)
+
+    if sistema == "concreto_moldado":
+        return Decisao(sistema, "COMPOSTA",
+                       "parede de concreto moldada in loco: composição composta "
+                       "(concretagem em m3 + fôrma em m2 + armação em kg)",
+                       material, False, avisos, composta=True)
 
     cod, motivo = _codigo(sistema, espessura_cm, tem_vao, area_m2)
     if aprox:
