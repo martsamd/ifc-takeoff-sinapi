@@ -24,6 +24,8 @@ from typing import Optional
 import ifcopenshell
 import ifcopenshell.util.element as ue
 
+import unidades
+
 # tipo IFC -> (unidade de medida, quantidade procurada nos conjuntos Qto_*)
 REGRAS = {
     "IfcWall":        ("m3", "NetVolume"),
@@ -57,10 +59,104 @@ def _qto(elemento) -> dict[str, float]:
     return achados
 
 
+def _area_declarada(qtos: dict) -> float | None:
+    """Maior área declarada. Não decide nada sozinha — ver _candidatos_de_volume."""
+    vals = [float(qtos[k]) for k in CHAVES_AREA if qtos.get(k)]
+    return max(vals) if vals else None
+
+
+# Nenhum elemento de edificação tem espessura fora desta faixa. É o que separa
+# "volume em outra unidade" de "volume simplesmente errado".
+FAIXA_ESPESSURA = (0.02, 2.0)          # metros — laje, parede, sapata
+FAIXA_SECAO = (0.001, 5.0)             # m² — pilar e viga: volume / comprimento
+
+
+def _espessura_implicita(qtd: float, area: float) -> float:
+    return qtd / area if area else 0.0
+
+
+CHAVES_AREA = ("GrossArea", "NetArea", "GrossSideArea", "NetSideArea",
+               "OuterSurfaceArea", "CrossSectionArea")
+
+
+def _candidatos_de_volume(qtos: dict, escala: float):
+    """Réguas possíveis para o volume declarado, cada uma com sua faixa física.
+
+    Não decide pelo tipo de entidade nem pela primeira área que aparece: uma
+    estaca de aço vem modelada como IfcSlab, com GrossArea sendo a seção
+    (0,0707 m²) e NetArea a superfície lateral (5,80 m²). Escolher a primeira
+    dava "6 m de espessura" e bloqueava o modelo inteiro. Qualquer área que
+    faça volume / área cair numa espessura plausível serve como régua.
+    """
+    cands = [(float(qtos[k]), FAIXA_ESPESSURA) for k in CHAVES_AREA if qtos.get(k)]
+    comp = qtos.get("Length")
+    if comp:
+        cands.append((float(comp) * escala, FAIXA_SECAO))
+    return cands
+
+
+def _coerir_volume(qtd: float, qtos: dict, tipo: str = "",
+                   escala: float = 1.0) -> tuple[float, float]:
+    """Devolve o volume em m³ e o fator aplicado.
+
+    O volume declarado não traz unidade: o IFC declara a unidade de comprimento
+    e a de área, nunca a de volume. O Revit grava o volume em LITROS mesmo com
+    o comprimento em mm, então uma laje de 146,199 m² declara 68713,5564 em vez
+    de 68,7136. Lido como m³, isso vira R$ 165 milhões numa casa de 5 paredes,
+    com veredito verde.
+
+    A conferência não é heurística e não depende de espessura declarada (o
+    campo Width de uma laje é a largura em planta, não a espessura). Testa as
+    réguas que o arquivo oferece — volume / área de face = espessura,
+    volume / comprimento = seção — e só aceita a potência de dez que faz algum
+    quociente cair na faixa física. Erro de 3x não é erro de unidade e fica
+    como está.
+
+    `tipo` fica na assinatura por compatibilidade; a decisão é numérica.
+    """
+    cands = _candidatos_de_volume(qtos, escala)
+    if not (cands and qtd):
+        return qtd, 1.0
+    for ref, (lo, hi) in cands:
+        if lo <= qtd / ref <= hi:
+            return qtd, 1.0
+    # Só para baixo. O erro observado é sempre volume declarado MAIOR do que é:
+    # litros (÷1e3) e mm³ (÷1e9) num arquivo com comprimento em mm. Dividir por
+    # mil um volume que já estava certo inventa um número — 112 vigas leves de
+    # 1,03 m³ viravam 1.029 m³ e o modelo inflava 95%.
+    for f in (1e-3, 1e-6, 1e-9):
+        for ref, (lo, hi) in cands:
+            if lo <= qtd * f / ref <= hi:
+                return qtd * f, f
+    return qtd, 1.0
+
+
+def _normalizar_qtos(qtos: dict, escala_area: float, escala_volume: float) -> None:
+    """Leva as quantidades declaradas para m² e m³ na própria origem.
+
+    O IFC declara a unidade de área e a de volume separadamente da de
+    comprimento. Converter aqui, uma vez, é o que impede o resto do motor de
+    tratar milímetro quadrado como metro quadrado.
+    """
+    if escala_area != 1.0:
+        for k in CHAVES_AREA:
+            if qtos.get(k):
+                qtos[k] = qtos[k] * escala_area
+    if escala_volume != 1.0:
+        for k in ("NetVolume", "GrossVolume"):
+            if qtos.get(k):
+                qtos[k] = qtos[k] * escala_volume
+
+
 def extrair(caminho: str) -> dict:
     modelo = ifcopenshell.open(caminho)
     projeto = modelo.by_type("IfcProject")
     nome = projeto[0].Name if projeto else "sem nome"
+    u = unidades.unidades_do_ifc(modelo)
+    escala = u["comprimento"]
+    # None = o arquivo não declara a unidade; 1,0 e a conferência física decide.
+    escala_area = u["area"] or 1.0
+    escala_volume = u["volume"] or 1.0
 
     itens: list[dict] = []
     resumo: dict[str, dict] = defaultdict(lambda: {"quantidade": 0.0, "unidade": "", "declarado": True})
@@ -68,6 +164,7 @@ def extrair(caminho: str) -> dict:
     for tipo, (unidade, chave) in REGRAS.items():
         for el in modelo.by_type(tipo):
             qtos = _qto(el)
+            _normalizar_qtos(qtos, escala_area, escala_volume)
             if chave is None:                       # portas, janelas, escadas: contagem
                 qtd = 1.0
                 declarado = True
@@ -82,6 +179,12 @@ def extrair(caminho: str) -> dict:
                 if qtd is None:
                     qtd = 0.0
 
+            fator = 1.0
+            if unidade == "m3" and qtd:
+                # volume declarado chega sem unidade: confere contra área ×
+                # espessura declaradas antes de entrar no orçamento
+                qtd, fator = _coerir_volume(qtd, qtos, tipo, escala)
+
             item = {
                 "tipo": tipo,
                 "nome": el.Name or "",
@@ -89,6 +192,7 @@ def extrair(caminho: str) -> dict:
                 "unidade": unidade,
                 "quantidade": round(qtd, 4),
                 "declarado": declarado,
+                "conversao": fator if fator != 1.0 else None,
                 "secundarias": [],
             }
             for un2, chave2 in SECUNDARIAS.get(tipo, []):

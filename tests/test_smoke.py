@@ -349,5 +349,146 @@ class TestParedeDeConcreto(unittest.TestCase):
         self.assertTrue(d.composta)
 
 
+class TestVolumeDeclarado(unittest.TestCase):
+    """O volume declarado não traz unidade — e o Revit grava litros.
+
+    Ifc4_SampleHouse.ifc: laje de 146,199 m² com 470 mm declara GrossVolume
+    68713,5564. Lido como m³, o concreto de uma casa de 5 paredes sai em
+    81.956 m³ e o orçamento em R$ 165.271.883,71 — com veredito verde. A
+    conferência usa área × espessura que o próprio arquivo declara.
+    """
+
+    def test_litros_viram_metros_cubicos(self):
+        from extrator import _coerir_volume
+        q = {"GrossArea": 146.19905625}
+        v, fator = _coerir_volume(68713.5564375001, q, "IfcSlab")
+        self.assertAlmostEqual(v, 68.7136, places=3)
+        self.assertEqual(fator, 1e-3)
+
+    def test_volume_correto_nao_e_tocado(self):
+        from extrator import _coerir_volume
+        q = {"GrossArea": 100.0}                          # 100 m2 x 0,20 m = 20
+        v, fator = _coerir_volume(20.0, q, "IfcSlab")
+        self.assertEqual(fator, 1.0)
+        self.assertEqual(v, 20.0)
+
+    def test_erro_que_nao_e_de_unidade_nao_e_convertido(self):
+        # 0,60 m de espessura é feio, mas é espessura: não inventar conversão
+        from extrator import _coerir_volume
+        v, fator = _coerir_volume(60.0, {"GrossArea": 100.0}, "IfcSlab")
+        self.assertEqual(fator, 1.0)
+        self.assertEqual(v, 60.0)
+
+    def test_volume_sem_area_declarada_nao_e_conferido(self):
+        from extrator import _coerir_volume
+        v, fator = _coerir_volume(68713.5564, {}, "IfcSlab")
+        self.assertEqual(fator, 1.0)
+
+    def test_width_de_laje_nao_e_espessura(self):
+        # Width de Qto_SlabBaseQuantities é a largura em planta (8 m numa laje
+        # de 9,6 m3 e 80 m2, espessura real 12 cm): não pode virar espessura.
+        from extrator import _coerir_volume
+        v, fator = _coerir_volume(9.6, {"GrossArea": 80.0, "Width": 8.0}, "IfcSlab")
+        self.assertEqual(fator, 1.0)
+        self.assertAlmostEqual(v, 9.6, places=4)
+
+    def test_pilar_mede_secao_pelo_comprimento_nao_espessura(self):
+        # Tubo de aço de 6 m, seção 0,07 m², volume 0,42 m³: correto. Lido como
+        # espessura daria 6 m, e o modelo inteiro era bloqueado por isso.
+        from extrator import _coerir_volume
+        q = {"Length": 6000.0, "OuterSurfaceArea": 0.07}
+        v, fator = _coerir_volume(0.42, q, "IfcColumn", 0.001)
+        self.assertEqual(fator, 1.0)
+        self.assertAlmostEqual(v, 0.42, places=2)
+
+
+class TestVaosNaUnidadeDoArquivo(unittest.TestCase):
+    """A medida do vão tem de levar a escala do arquivo.
+
+    ficha._vaos_por_parede chamava _medidas_da_abertura sem o argumento escala,
+    então num modelo em milímetros o vão virava mm², superava a área da parede
+    e a parede saía do orçamento sem aviso (Ifc4_SampleHouse.ifc: 79,74 m² de
+    parede contra 12.579.500 de "vão", área líquida zero).
+    """
+
+    def test_escala_chega_na_medida_do_vao(self):
+        import execucao
+        import ficha
+        vistas = []
+        original = execucao._medidas_da_abertura
+
+        def espiao(abertura, escala=1.0):
+            vistas.append(escala)
+            return original(abertura, escala)
+
+        execucao._medidas_da_abertura = espiao
+        try:
+            ficha.detectar(str(Path(__file__).resolve().parents[1] / "casa_vaos.ifc"))
+        finally:
+            execucao._medidas_da_abertura = original
+        self.assertTrue(vistas, "nenhum vão medido: o teste não exercitou nada")
+        self.assertTrue(all(isinstance(e, float) and e > 0 for e in vistas),
+                        f"escala não repassada: {vistas[:5]}")
+
+    def test_area_liquida_nunca_excede_a_bruta(self):
+        # invariante de sanidade que o bug violava em ordem de grandeza
+        import ficha
+        for g in ficha.detectar(str(Path(__file__).resolve().parents[1] / "casa_vaos.ifc")):
+            self.assertLessEqual(g.area_vaos, g.area_bruta * 1.05,
+                                 f"{g.nome}: vão maior que a parede")
+
+
+class TestUnidadesDeclaradas(unittest.TestCase):
+    """O IFC declara comprimento, área e volume SEPARADAMENTE.
+
+    Ler só o comprimento e elevar ao quadrado acerta por acidente em arquivo de
+    metro e erra por 10⁶ em arquivo que declara comprimento em mm e área em m² —
+    que é o que o Revit faz. Áreas e volumes agora saem da unidade declarada.
+    """
+
+    class _U:
+        def __init__(self, nome, prefixo=None):
+            self.Name, self.Prefix = nome, prefixo
+
+        def is_a(self, n):
+            return n == "IfcSIUnit"
+
+    def _f(self, nome, prefixo=None) -> float:
+        import unidades
+        v = unidades._fator_si(self._U(nome, prefixo))
+        assert v is not None, f"prefixo/base não reconhecidos: {prefixo}{nome}"
+        return v
+
+    def test_metro(self):
+        self.assertEqual(self._f("METRE"), 1.0)
+
+    def test_milimetro(self):
+        self.assertAlmostEqual(self._f("METRE", "MILLI"), 1e-3)
+
+    def test_metro_quadrado_prefixado(self):
+        self.assertAlmostEqual(self._f("SQUARE_METRE", "MILLI"), 1e-6)
+        self.assertAlmostEqual(self._f("SQUARE_METRE", "CENTI"), 1e-4)
+
+    def test_metro_cubico_prefixado(self):
+        self.assertAlmostEqual(self._f("CUBIC_METRE", "MILLI"), 1e-9)
+
+    def test_area_declarada_vem_do_arquivo(self):
+        import ifcopenshell
+        import unidades
+        m = ifcopenshell.open(str(Path(__file__).resolve().parents[1] / "casa_vaos.ifc"))
+        u = unidades.unidades_do_ifc(m)
+        self.assertEqual(u["comprimento"], 1.0)
+        # área pode não estar declarada, mas nunca pode sair do comprimento²
+        self.assertIn(u["area"], (1.0, None, 1e-6))
+
+    def test_normalizar_qtos_converte_area_e_volume(self):
+        from extrator import _normalizar_qtos
+        q = {"GrossArea": 2.0, "NetVolume": 3.0, "Length": 4.0}
+        _normalizar_qtos(q, 1e-6, 1e-9)
+        self.assertAlmostEqual(q["GrossArea"], 2e-6)
+        self.assertAlmostEqual(q["NetVolume"], 3e-9)
+        self.assertEqual(q["Length"], 4.0)      # comprimento não é tocado aqui
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

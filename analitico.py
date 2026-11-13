@@ -88,6 +88,18 @@ def orcar(ifc: str, uf: str = "SP", bdi_pct: Decimal = Decimal("25"),
     forma_estrutura = volume_concreto * 6
 
     itens, pendentes = [], []
+
+    # Volume declarado que veio fora de m³ (Revit grava litros com comprimento em
+    # mm) já foi convertido em extrator.py contra área × espessura do próprio
+    # arquivo. A conversão tem de aparecer: número corrigido em silêncio é
+    # número não auditável.
+    convertidos = [i for i in dados["itens"] if i.get("conversao")]
+    if convertidos:
+        fator = convertidos[0]["conversao"]
+        pendentes.append(
+            f"VOLUME CONVERTIDO: {len(convertidos)} elemento(s) declaram volume "
+            f"fora de m3 (fator {fator:g}) — conferido contra area x espessura "
+            f"declaradas no arquivo, nao presumido")
     comprimento_verga = 0.0
 
     def linha_cod(etapa: str, codigo: str, desc: str, qtd: float, un: str) -> None:

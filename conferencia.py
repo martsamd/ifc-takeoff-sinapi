@@ -211,6 +211,50 @@ def conferir(caminho: str) -> dict:
             "este modelo nao e de edificacao: orcar por orcamento rodoviario "
             "(SICRO), nao por SINAPI de edificacao"))
 
+    # 2d. volume declarado que nao fecha com area x espessura ----------------
+    # O IFC declara a unidade de comprimento e a de area, nunca a de volume. O
+    # Revit grava volume em litros (laje de 146,199 m2 com 470 mm -> 68713,56),
+    # e lido como m3 isso vira R$ 165 milhoes numa casa. extrator.py converte
+    # quando a potencia de dez fecha; o que sobra e volume que nao fecha de
+    # jeito nenhum, e isso tem de parar aqui.
+    from extrator import (_candidatos_de_volume, _coerir_volume,
+                          _qto as _psets_do_elemento)
+    suspeitos = []
+    for _tipo in ("IfcSlab", "IfcColumn", "IfcBeam", "IfcWall", "IfcFooting",
+                  "IfcPile", "IfcMember"):
+        try:
+            _elementos = m.by_type(_tipo)
+        except RuntimeError:
+            continue
+        for _el in _elementos:
+            _q = _psets_do_elemento(_el)
+            _v = _q.get("NetVolume") or _q.get("GrossVolume")
+            if not _v:
+                continue
+            _cands = _candidatos_de_volume(_q, _ESCALA_GEOM)
+            if not _cands:
+                continue
+            _v2, _ = _coerir_volume(float(_v), _q, _tipo, _ESCALA_GEOM)
+            # Só o excesso bloqueia: volume que implica espessura maior que
+            # 2 m é impossível. Volume pequeno demais pode ser peça fina.
+            if all(_v2 / ref > hi for ref, (lo, hi) in _cands):
+                _ref, (_lo, _hi) = _cands[0]
+                suspeitos.append(
+                    f"{(_el.Name or _el.GlobalId[:8])[:38]} "
+                    f"(volume {_v2:.2f} m3 / {_ref:.2f} = {_v2 / _ref:.2f}, "
+                    f"fora de {_lo}–{_hi} em todas as reguas)")
+    if suspeitos:
+        achados.append(_achado(
+            BLOQUEIA, "VOLUME_IMPLAUSIVEL",
+            f"{len(suspeitos)} elemento(s) com volume declarado incompativel "
+            f"com a propria area e espessura",
+            "volume e a base do concreto, da forma e do aco. Volume que nao "
+            "fecha com a geometria do elemento produz um total errado com cara "
+            "de certo — o pior defeito possivel neste motor. Ex.: "
+            + "; ".join(suspeitos[:3]),
+            "exportar o modelo com quantidades conferidas, ou medir o volume "
+            "pela geometria (estrutura_geom.py) e declarar a substituicao"))
+
     # 3. portas/janelas existem e o modelo nao abre vao ---------------------
     if portas + janelas and not vaos:
         achados.append(_achado(

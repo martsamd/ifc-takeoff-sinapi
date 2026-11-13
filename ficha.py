@@ -141,7 +141,7 @@ def _area_da_parede(w, escala: float = 1.0, med: dict | None = None) -> float:
     return lado * escala ** 2 if escala != 1.0 else lado
 
 
-def _vaos_por_parede(f) -> dict[str, list[dict]]:
+def _vaos_por_parede(f, escala: float = 1.0) -> dict[str, list[dict]]:
     """
     Vãos reais, ligados à parede por IfcRelVoidsElement.
 
@@ -149,6 +149,11 @@ def _vaos_por_parede(f) -> dict[str, list[dict]]:
     (execucao._medidas_da_abertura), para as duas camadas do relatório não
     divergirem — orçamento com um vão e plano de fiadas com outro é pior que
     não ter vão nenhum.
+
+    A escala entra: abertura medida por atributo ou por IfcQuantity vem na
+    unidade do arquivo. Sem passá-la, um modelo em milímetros declara vãos em
+    mm², a área do vão supera a da parede e a parede inteira sai do orçamento
+    (Ifc4_SampleHouse.ifc: 79,74 m² de parede contra 12.579.500 "m²" de vão).
 
     O que não tem medida em nenhum dos três níveis vira 'presumido' e é
     contado, para não passar como medido.
@@ -161,7 +166,7 @@ def _vaos_por_parede(f) -> dict[str, list[dict]]:
         abertura = getattr(rel, "RelatedOpeningElement", None)
         if parede is None or abertura is None:
             continue
-        medidas = _medidas_da_abertura(abertura)
+        medidas = _medidas_da_abertura(abertura, escala)
         if not medidas:
             continue
         larg, alt = medidas
@@ -174,7 +179,7 @@ def detectar(caminho_ifc: str) -> list[Grupo]:
     """Agrupa as paredes por tipo e devolve o que o modelo sabe sobre cada tipo."""
     f = ifcopenshell.open(caminho_ifc)
     escala, unidade = escala_do_ifc(f)
-    vaos = _vaos_por_parede(f)
+    vaos = _vaos_por_parede(f, escala)
     grupos: dict[str, Grupo] = {}
 
     # by_type("IfcWall") já inclui IfcWallStandardCase (subtipo). Somar os dois
