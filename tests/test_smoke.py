@@ -137,7 +137,11 @@ class TestIFC2X3(unittest.TestCase):
         # composição composta: concretagem 99432 + fôrma 102576 + aço pela
         # NBR 16055 §17.3.1 a 18,84 kg/m³ (12 pavimentos, sem redução).
         direto = brl(re.search(r"custo direto R\$ ([\d.,]+)", out.stdout).group(1))
-        self.assertAlmostEqual(direto, 77779.79, places=2)
+        # 77.779,79 -> 79.869,35: 14,0 m² de vãos maiores que a parede deixaram
+        # de ser deduzidos por inteiro — deduz-se só a interseção com a parede
+        # (2,6 m² dos 14,0). 11,4 m² a mais de parede × 0,20 m = 2,28 m³:
+        # concreto 1.582,71 + fôrma 140,90 + aço 366,86 = 2.090,47 ≈ o delta.
+        self.assertAlmostEqual(direto, 79869.35, places=2)
         self.assertIn("Concretagem de parede", out.stdout)
 
     @unittest.skipUnless(VIVIENDA.exists(), "VIVIENDA.ifc ausente no clone")
@@ -503,6 +507,48 @@ class TestUnidadesDeclaradas(unittest.TestCase):
         self.assertAlmostEqual(q["GrossArea"], 2e-6)
         self.assertAlmostEqual(q["NetVolume"], 3e-9)
         self.assertEqual(q["Length"], 4.0)      # comprimento não é tocado aqui
+
+
+class TestSobreposicaoDoVao(unittest.TestCase):
+    """Vão que atravessa várias paredes não pode ser deduzido inteiro em cada uma.
+
+    Ifc4_Revit_ARC: parede de 4,541 × 2,70 m recebe IfcOpeningElement de
+    12,446 × 3,90 m que só encosta na esquina dela. Deduzir o vão inteiro levava
+    a área a -42,56 m² — a parede desaparecia do orçamento.
+    """
+
+    PAREDE = {"inicio": [0.0, 0.0], "fim": [4.0, 0.0], "base": 0.0,
+              "altura": 2.7, "comprimento": 4.0, "espessura": 0.15}
+
+    @staticmethod
+    def _caixa(x0, x1, y0, y1, z0, z1):
+        import numpy as np
+        return np.array([[x, y, z] for x in (x0, x1) for y in (y0, y1)
+                         for z in (z0, z1)], dtype=float)
+
+    def _area(self, v) -> float:
+        from geometria import sobreposicao_vao
+        r = sobreposicao_vao(v, self.PAREDE)
+        assert r is not None, "sobreposição deveria ser calculável"
+        return r
+
+    def test_vao_que_cabe_e_deduzido_inteiro(self):
+        self.assertAlmostEqual(self._area(self._caixa(1.0, 2.0, -0.05, 0.05, 0.0, 2.1)),
+                               2.1, places=2)
+
+    def test_vao_maior_que_a_parede_e_recortado(self):
+        self.assertAlmostEqual(
+            self._area(self._caixa(0.0, 12.446, -0.5, 0.5, 0.0, 3.9)),
+            4.0 * 2.7, places=2)
+
+    def test_vao_fora_da_parede_da_zero_nao_full(self):
+        # zero é RESPOSTA (o vazio não é desta parede), não falha de cálculo
+        self.assertEqual(self._area(self._caixa(-12.0, -3.0, -20.0, -17.0, -1.2, 2.7)),
+                         0.0)
+
+    def test_sem_retangulo_da_parede_devolve_none(self):
+        from geometria import sobreposicao_vao
+        self.assertIsNone(sobreposicao_vao(self._caixa(0, 1, 0, 1, 0, 1), {}))
 
 
 if __name__ == "__main__":

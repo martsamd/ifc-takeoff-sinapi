@@ -102,6 +102,44 @@ def retangulo_da_parede(vertices: np.ndarray, escala: float = 1.0) -> dict:
     return med
 
 
+def sobreposicao_vao(vertices_vao: np.ndarray, med: dict) -> float | None:
+    """Área do vão que cai DENTRO do retângulo da parede, em m².
+
+    Devolve None quando não dá para calcular (sem retângulo da parede, geometria
+    insuficiente) e 0,0 quando calculou e não há sobreposição. A diferença
+    importa: zero é resposta — o vazio não é desta parede — e tratá-lo como
+    "não sei" faz o vão inteiro ser deduzido em todas as paredes que ele toca.
+
+    Por que não basta largura × altura do vão: o mesmo IfcOpeningElement pode
+    atravessar vários elementos, e o export vincula o vazio inteiro a cada um.
+    No Ifc4_Revit_ARC uma parede de 4,541 × 2,70 m recebe vão de 12,446 × 3,90 m
+    que só encosta na esquina dela; as aberturas que de fato cabem somam 6,27 m²
+    e o autor declara 6,35 m² deduzidos. Só a interseção dá esse número.
+    """
+    if not med or vertices_vao is None:
+        return None
+    v = np.asarray(vertices_vao, dtype=float)
+    if v.ndim != 2 or len(v) < 4:
+        return None
+    if not all(k in med for k in ("inicio", "fim", "base", "altura")):
+        return None
+    p0 = np.asarray(med["inicio"], dtype=float)
+    p1 = np.asarray(med["fim"], dtype=float)
+    d = p1 - p0
+    comprimento = float(np.linalg.norm(d))
+    if comprimento <= 0:
+        return None
+    u = d / comprimento
+
+    t = (v[:, :2] - p0) @ u
+    z0, altura = float(med["base"]), float(med["altura"])
+    z = v[:, 2]
+
+    ao_longo = max(0.0, min(float(t.max()), comprimento) - max(float(t.min()), 0.0))
+    na_vertical = max(0.0, min(float(z.max()), z0 + altura) - max(float(z.min()), z0))
+    return round(ao_longo * na_vertical, 4)
+
+
 def medidas_do_elemento(elemento, escala: float = 1.0) -> tuple[float, float] | None:
     """
     Largura e altura de um vão, em METROS, em três tentativas — da mais barata

@@ -145,6 +145,25 @@ def _area_da_parede(w, escala: float = 1.0, med: dict | None = None) -> float:
     return lado * escala ** 2 if escala != 1.0 else lado
 
 
+def vao_cabe_na_parede(largura_m: float, altura_m: float, med: dict) -> bool:
+    """False quando o vão é maior que a parede que ele deveria vazar.
+
+    Um IfcOpeningElement não pode ser mais largo nem mais alto que o elemento
+    que ele vaza. Quando é, o export vinculou um vazio de vários elementos a uma
+    parede só (Ifc4_Revit_ARC: parede de 4,541 x 2,70 m com vão de 12,446 x
+    3,90 m) ou a medida está errada. Deduzir isso zera a área e a parede some do
+    orçamento.
+
+    Regra única, usada pelo orçamento (ficha.detectar) e pela auditoria
+    (fase5.py): duas cópias da mesma regra divergem, e aí o auditor mede uma
+    coisa e o motor cobra outra.
+    """
+    if not med:
+        return True
+    return (largura_m <= med["comprimento"] * 1.02
+            and altura_m <= med["altura"] * 1.02)
+
+
 def _vaos_por_parede(f, escala: float = 1.0) -> dict[str, list[dict]]:
     """
     Vãos reais, ligados à parede por IfcRelVoidsElement.
@@ -162,9 +181,11 @@ def _vaos_por_parede(f, escala: float = 1.0) -> dict[str, list[dict]]:
     O que não tem medida em nenhum dos três níveis vira 'presumido' e é
     contado, para não passar como medido.
     """
-    from geometria import medidas_do_elemento
+    from geometria import (medidas_do_elemento, retangulo_da_parede,
+                           sobreposicao_vao, vertices_mundo)
 
     saida: dict[str, list[dict]] = {}
+    medidas_parede: dict[str, dict] = {}
     for rel in getattr(f, "by_type", lambda *_: [])(("IfcRelVoidsElement")) or []:
         parede = getattr(rel, "RelatingBuildingElement", None)
         abertura = getattr(rel, "RelatedOpeningElement", None)
@@ -174,8 +195,20 @@ def _vaos_por_parede(f, escala: float = 1.0) -> dict[str, list[dict]]:
         if not medidas:
             continue
         larg, alt = medidas
+        if parede.GlobalId not in medidas_parede:
+            vp = vertices_mundo(parede)
+            medidas_parede[parede.GlobalId] = (
+                retangulo_da_parede(vp, escala) if vp is not None else {})
+        med_parede = medidas_parede[parede.GlobalId]
+        # Área efetiva = interseção com a parede. Vão maior que a parede existe
+        # e é legítimo (atravessa vários elementos); deduzir o vão inteiro em
+        # cada uma delas apaga as paredes.
+        area_efetiva = sobreposicao_vao(vertices_mundo(abertura), med_parede)
+        if area_efetiva is None:          # não deu para calcular: usa o medido
+            area_efetiva = larg * alt
         saida.setdefault(parede.GlobalId, []).append(
-            {"largura_m": round(larg, 2), "altura_m": round(alt, 2)})
+            {"largura_m": round(larg, 2), "altura_m": round(alt, 2),
+             "area_efetiva_m2": area_efetiva})
     return saida
 
 
@@ -244,20 +277,21 @@ def detectar(caminho_ifc: str) -> list[Grupo]:
             g.sem_medida += 1
         if esp and g.espessura_cm is None:
             g.espessura_cm, g.origem_espessura = esp, origem_esp
-        area_vaos_parede = 0.0
         for v in vaos.get(w.GlobalId, []):
-            medidas_v = v["largura_m"] * v["altura_m"]
-            g.area_vaos += medidas_v
-            area_vaos_parede += medidas_v
+            bruta_v = v["largura_m"] * v["altura_m"]
+            efetiva = v.get("area_efetiva_m2")
+            if efetiva is None:
+                efetiva = bruta_v
+            # Vão maior que a parede existe e é legítimo (atravessa vários
+            # elementos). Deduz-se só a interseção, e o recorte é declarado —
+            # deduzir o vão inteiro em cada parede que ele toca apaga paredes
+            # (Ifc4_Revit_ARC: uma de 4,541 x 2,70 m recebia vão de 12,446 m).
+            if bruta_v > 0 and efetiva < bruta_v * 0.98:
+                g.paredes_vao_excedido += 1
+                g.area_vao_excedido += bruta_v - efetiva
+            g.area_vaos += efetiva
             g.vaos_detectados += 1
             g.vaos.append(v)
-        # Parede por parede: vão maior que a própria parede é leitura errada de
-        # abertura, e no total do grupo o estouro se dilui e passa despercebido.
-        # No Ifc4_Revit_ARC uma parede de 41,62 m² recebe 84,2 m² de vão; o grupo
-        # fica com área líquida menor do que deveria e a parede é suborçada.
-        if area > 0 and area_vaos_parede > area * 1.02:
-            g.paredes_vao_excedido += 1
-            g.area_vao_excedido += area_vaos_parede - area
 
     # porta e janela sem abertura modelada: presume o padrão e registra como tal
     presumidos = [o for o in f.by_type("IfcDoor") + f.by_type("IfcWindow")

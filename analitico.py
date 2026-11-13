@@ -146,10 +146,10 @@ def orcar(ifc: str, uf: str = "SP", bdi_pct: Decimal = Decimal("25"),
         # suborçada, no outro o motivo da recusa fica escondido atrás disso.
         if g.paredes_vao_excedido:
             pendentes.append(
-                f"{g.nome} - {g.paredes_vao_excedido} parede(s) com vao maior que "
-                f"a propria area ({g.area_vao_excedido:.1f} m2 de excesso) — "
-                f"abertura medida ou vinculada errada; a area liquida do grupo "
-                f"sai subestimada e a parede e suborcada")
+                f"{g.nome} - {g.paredes_vao_excedido} vao(s) maior(es) que a "
+                f"parede: {g.area_vao_excedido:.1f} m2 RECORTADOS — o vao "
+                f"atravessa varios elementos; deduzida apenas a parte que cai "
+                f"dentro desta parede")
 
         cod = dec.codigo
         if cod is None:
