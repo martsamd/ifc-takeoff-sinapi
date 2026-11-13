@@ -77,11 +77,24 @@ class TestPricing(unittest.TestCase):
         sp_cost = brl(re.search(r"custo direto R\$ ([\d.,]+)", sp.stdout).group(1))
         rj_cost = brl(re.search(r"custo direto R\$ ([\d.,]+)", rj.stdout).group(1))
 
-        self.assertAlmostEqual(sp_cost, 42179.53, places=2)
-        self.assertAlmostEqual(rj_cost, 47270.98, places=2)
+        # Números atualizados quando o sistema construtivo passou a decidir a
+        # composição: a divisória de 9 cm era orçada com a composição de bloco
+        # de 14 cm (103346) e agora usa a de 9 cm (103322).
+        # Diferença: 16,80 m² × (97,05 − 67,43) = R$ 497,62 em SP.
+        self.assertAlmostEqual(sp_cost, 41681.91, places=2)
+        self.assertAlmostEqual(rj_cost, 46735.90, places=2)
         # SINAPI RJ is ~12% above SP for the same model: a single national price
         # would be wrong in both states.
-        self.assertAlmostEqual(rj_cost / sp_cost, 1.1207, places=3)
+        self.assertAlmostEqual(rj_cost / sp_cost, 1.1213, places=3)
+
+    def test_wall_thickness_selects_its_own_composition(self):
+        # O motor antigo usava 103346 (bloco 14 cm) para toda parede, porque a
+        # espessura não escolhia a composição. Agora 9 cm e 14 cm têm preço
+        # próprio — é a diferença entre um orçamento e uma média.
+        out = run("analitico.py", "casa_tipos.ifc", "--uf", "SP")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("103322", out.stdout)     # bloco cerâmico 9x19x39
+        self.assertIn("103346", out.stdout)     # bloco cerâmico 14x19x29
 
 
 class TestUnits(unittest.TestCase):
@@ -114,8 +127,15 @@ class TestIFC2X3(unittest.TestCase):
     def test_ifc2x3_walls_are_measured(self):
         out = run("analitico.py", str(self.VIVIENDA), timeout=600)
         self.assertEqual(out.returncode, 0, out.stderr[-1200:])
+        # O custo caiu de R$ 98.916,73 para R$ 5.204,60 quando o sistema
+        # construtivo passou a decidir a composição. As paredes da VIVIENDA são
+        # "Concrete - Cast In Situ": antes recebiam composição de bloco
+        # cerâmico (número grande, sistema errado, sem pendência); agora são
+        # declaradas NÃO ORÇADAS. O teste fixa as duas coisas.
         direto = brl(re.search(r"custo direto R\$ ([\d.,]+)", out.stdout).group(1))
-        self.assertAlmostEqual(direto, 98916.73, places=2)
+        self.assertAlmostEqual(direto, 5204.60, places=2)
+        self.assertIn("NAO ORCADOS", out.stdout)
+        self.assertNotIn("Traceback", out.stderr)
 
     @unittest.skipUnless(VIVIENDA.exists(), "VIVIENDA.ifc ausente no clone")
     def test_ifc2x3_conference_does_not_crash(self):
@@ -135,6 +155,71 @@ class TestIFC2X3(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr[-800:])
         self.assertIn("trechos", out.stdout)
         self.assertNotIn("Traceback", out.stderr)
+
+
+class TestSistemaConstrutivo(unittest.TestCase):
+    """A parede tem sistema, e o sistema decide a composição.
+
+    Antes desta camada existia uma única composição (103346, bloco cerâmico) e a
+    escolha era por espessura mais próxima: drywall de 12,5 cm virava bloco
+    14x19x29, parede de concreto virava bloco, e o orçamento saía com o sistema
+    trocado sem emitir pendência.
+    """
+
+    def test_drywall_is_priced_as_drywall_not_ceramic_block(self):
+        import sistemas
+        d = sistemas.decidir(
+            [("GypsumBoard_Drywall_12.5mm", 1.25), ("Metal - Stud Layer", 9.0),
+             ("Insulation_MineralWool_InDryWall_Lambda0.040", 6.0)],
+            12.5, tem_vao=False, area_m2=30.0)
+        self.assertEqual(d.sistema, "drywall")
+        self.assertEqual(d.codigo, "96358")
+
+    def test_drywall_with_opening_changes_composition(self):
+        import sistemas
+        d = sistemas.decidir([("GypsumBoard_Drywall_12.5mm", 1.25)], 12.5,
+                             tem_vao=True, area_m2=30.0)
+        self.assertEqual(d.codigo, "96359")
+
+    def test_steel_frame_is_refused_not_guessed(self):
+        # Light steel framing não tem composição SINAPI: preço por cotação.
+        import sistemas
+        d = sistemas.decidir([("Light Steel Framing", 9.0)], 9.0, area_m2=30.0)
+        self.assertEqual(d.sistema, "steel_frame")
+        self.assertIsNone(d.codigo)
+
+    def test_concrete_wall_is_refused_not_priced_as_block(self):
+        # Parede de concreto moldada in loco não tem composição por m² no
+        # SINAPI (é m³ de concretagem + armação + forma). Recusar é o correto.
+        import sistemas
+        d = sistemas.decidir([("Concrete - Cast In Situ", 20.0)], 20.0, area_m2=385.0)
+        self.assertIsNone(d.codigo)
+
+    def test_silicate_block_is_flagged_as_approximation(self):
+        # Kalksandstein não é bloco vazado de concreto do SINAPI: orça pela
+        # composição equivalente, mas declara a aproximação.
+        import sistemas
+        d = sistemas.decidir([("Kalksandstein 2816491304", 19.0)], 19.0, area_m2=50.0)
+        self.assertEqual(d.sistema, "bloco_concreto")
+        self.assertTrue(d.aproximado)
+        self.assertIsNotNone(d.codigo)
+
+    def test_thickness_outside_the_table_is_refused(self):
+        # 24 cm não existe na tabela: a mais próxima é 19 cm, 5 cm de erro.
+        # Escolher a "mais próxima" aqui seria vender outro bloco pelo preço
+        # de um que não é o do modelo.
+        import sistemas
+        d = sistemas.decidir([("Kalksandstein 2816491304", 24.0)], 24.0, area_m2=50.0)
+        self.assertIsNone(d.codigo)
+        self.assertIn("fora da faixa", d.motivo)
+
+    def test_thickest_layer_decides_the_system(self):
+        # Alvenaria com placa de gesso colada é alvenaria, não drywall: quem
+        # decide é a camada mais espessa, não a ordem da lista.
+        import sistemas
+        d = sistemas.decidir([("Gypsum Board", 1.25), ("Masonry - Brick", 14.0)],
+                             14.0, area_m2=30.0)
+        self.assertEqual(d.sistema, "ceramico")
 
 
 if __name__ == "__main__":

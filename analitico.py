@@ -20,6 +20,8 @@ import argparse
 import json
 from decimal import Decimal
 
+import sistemas
+
 from extrator import extrair
 from ficha import Grupo, aplica_ficha, detectar
 from precos import ESTADOS, preco
@@ -35,6 +37,15 @@ COMP = {
 
 VERGA_B, VERGA_H = 0.14, 0.19
 APOIO_M = 0.30
+
+
+SISTEMA_ROTULO = {
+    "ceramico": "alvenaria de bloco ceramico",
+    "bloco_concreto": "alvenaria de bloco de concreto",
+    "estrutural_concreto": "alvenaria estrutural de bloco de concreto",
+    "celular": "alvenaria de bloco de concreto celular",
+    "drywall": "parede drywall (gesso acartonado, estrutura metalica)",
+}
 
 
 def _verga_do_grupo(g: Grupo) -> float:
@@ -66,19 +77,22 @@ def orcar(ifc: str, uf: str = "SP", bdi_pct: Decimal = Decimal("25"),
     itens, pendentes = [], []
     comprimento_verga = 0.0
 
-    def linha(etapa: str, chave: str, desc: str, qtd: float, un: str) -> None:
+    def linha_cod(etapa: str, codigo: str, desc: str, qtd: float, un: str) -> None:
         if qtd <= 0:
             return
-        p = preco(COMP[chave], uf)
+        p = preco(codigo, uf)
         if not p:
-            pendentes.append(f"{desc} (cód. {COMP[chave]})")
+            pendentes.append(f"{desc} (cód. {codigo})")
             return
-        itens.append({"etapa": etapa, "descricao": desc, "codigo": COMP[chave],
+        itens.append({"etapa": etapa, "descricao": desc, "codigo": codigo,
                       "unidade": p["unidade"] or un, "quantidade": round(qtd, 2),
                       "preco": p["preco"], "total": round(qtd * p["preco"], 2)})
         if verbose:
             print(f"  {p['codigo']} {p['preco']:>9.2f} x {qtd:>9.2f} = "
                   f"{qtd * p['preco']:>12.2f}  {desc[:50]}")
+
+    def linha(etapa: str, chave: str, desc: str, qtd: float, un: str) -> None:
+        linha_cod(etapa, COMP[chave], desc, qtd, un)
 
     for g in grupos:
         # Camada de acabamento modelada como parede (1-3 cm): cobrar alvenaria
@@ -92,17 +106,40 @@ def orcar(ifc: str, uf: str = "SP", bdi_pct: Decimal = Decimal("25"),
         area = g.area_liquida
         if area <= 0:
             continue
-        linha("Alvenaria", "alvenaria",
-              f"{g.nome} - alvenaria bloco {g.bloco}", area, "m2")
-        linha("Revestimento", "chapisco",
-              f"{g.nome} - chapisco ({g.acabamento['chapisco']} face(s))",
-              area * g.acabamento["chapisco"], "m2")
-        linha("Revestimento", "massa",
-              f"{g.nome} - massa unica ({g.acabamento['massa']} face(s))",
-              area * g.acabamento["massa"], "m2")
-        if g.acabamento.get("gesso"):
+
+        # O sistema construtivo decide a composição. Antes a escolha era sempre
+        # bloco cerâmico pela espessura mais próxima — uma parede de drywall de
+        # 12,5 cm saía como bloco 14x19x29, sem alerta.
+        tem_vao = bool(g.vaos or g.vaos_presumidos)
+        dec = sistemas.decidir(g.materiais, g.espessura_cm, tem_vao, area, g.nome_tipo)
+        for aviso in dec.avisos:
+            pendentes.append(f"{g.nome} - {aviso}")
+        cod = dec.codigo
+        if cod is None:
+            pendentes.append(f"{g.nome} - {area:.1f} m2 NAO ORCADOS: {dec.motivo}")
+            continue
+
+        rotulo = SISTEMA_ROTULO.get(dec.sistema, dec.sistema)
+        linha_cod("Alvenaria", cod,
+                  f"{g.nome} - {rotulo}" + (" (aprox.)" if dec.aproximado else ""),
+                  area, "m2")
+
+        if dec.sistema == "drywall":
+            # A composição de drywall já inclui chapa, montante, guia e
+            # tratamento de juntas. Somar chapisco e massa contaria
+            # revestimento que não existe no sistema.
+            pass
+        else:
+            linha("Revestimento", "chapisco",
+                  f"{g.nome} - chapisco ({g.acabamento['chapisco']} face(s))",
+                  area * g.acabamento["chapisco"], "m2")
+            linha("Revestimento", "massa",
+                  f"{g.nome} - massa unica ({g.acabamento['massa']} face(s))",
+                  area * g.acabamento["massa"], "m2")
+            comprimento_verga += _verga_do_grupo(g)
+
+        if g.acabamento.get("gesso") and dec.sistema != "drywall":
             pendentes.append(f"{g.nome} - gesso liso em parede (sem composicao na fonte)")
-        comprimento_verga += _verga_do_grupo(g)
 
     if volume_concreto <= 0:
         # Laje, viga e pilar pesam mais que a alvenaria numa casa. Se o modelo

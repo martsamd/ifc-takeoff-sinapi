@@ -37,6 +37,33 @@ PADRAO_ACABAMENTO = {
 }
 
 
+def _materiais_da_parede(w) -> list[tuple[str, float]]:
+    """[(nome do material, espessura em cm)] das camadas da parede."""
+    saida: list[tuple[str, float]] = []
+    for r in (getattr(w, "HasAssociations", None) or []):
+        if not r.is_a("IfcRelAssociatesMaterial"):
+            continue
+        mat = r.RelatingMaterial
+        ls = mat.ForLayerSet if mat.is_a("IfcMaterialLayerSetUsage") else mat
+        if hasattr(ls, "MaterialLayers"):
+            for l in (ls.MaterialLayers or []):
+                if l.Material:
+                    saida.append((l.Material.Name, (l.LayerThickness or 0) * 100))
+    return saida
+
+
+def _nome_do_tipo(w) -> str:
+    """ObjectType ou nome do IfcWallType: usado quando o material não é declarado."""
+    t = getattr(w, "ObjectType", "") or ""
+    if t:
+        return t
+    for r in (getattr(w, "IsTypedBy", None) or []):
+        nome = getattr(r.RelatingType, "Name", "") or getattr(r.RelatingType, "ElementType", "")
+        if nome:
+            return nome
+    return ""
+
+
 @dataclass
 class Grupo:
     """Um tipo de parede do projeto — é a unidade de orçamento e de ficha."""
@@ -53,6 +80,8 @@ class Grupo:
     sem_medida: int = 0            # paredes sem área: geometria não mediu
     vaos: list = field(default_factory=list)      # medidas reais do modelo
     acabamento: dict = field(default_factory=lambda: dict(PADRAO_ACABAMENTO))
+    materiais: list = field(default_factory=list)   # [(nome_material, espessura_cm)]
+    nome_tipo: str = ""                              # ObjectType / nome do IfcWallType
 
     @property
     def area_liquida(self) -> float:
@@ -193,6 +222,10 @@ def detectar(caminho_ifc: str) -> list[Grupo]:
             tipo = f"Parede {esp:.0f} cm" if esp else "Parede sem tipo"
         g = grupos.setdefault(tipo, Grupo(nome=tipo))
         g.paredes += 1
+        if not g.materiais:
+            g.materiais = _materiais_da_parede(w)
+        if not g.nome_tipo:
+            g.nome_tipo = _nome_do_tipo(w)
         g.area_bruta += area
         if area <= 0:
             # parede contada e nao medida: nao pode virar 0,0 m2 em silencio
