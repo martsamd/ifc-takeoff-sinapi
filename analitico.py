@@ -69,7 +69,11 @@ def _verga_do_grupo(g: Grupo) -> float:
 
 def orcar(ifc: str, uf: str = "SP", bdi_pct: Decimal = Decimal("25"),
           ficha: dict | None = None, verbose: bool = False,
-          edificacao: str = "unifamiliar") -> dict:
+          edificacao: str = "unifamiliar",
+          telha: str | None = None, aguas: int = 2,
+          vao_tesoura_m: float | None = None,
+          piscina_m2: float | None = None,
+          piscina_profundidade_m: float = 1.4) -> dict:
     if uf not in ESTADOS:
         raise ValueError(f"UF inválida: {uf}")
 
@@ -226,6 +230,65 @@ def orcar(ifc: str, uf: str = "SP", bdi_pct: Decimal = Decimal("25"),
         linha("Vergas", "aco", "Aco das vergas (1 fio 10 + estribos)",
               comprimento_verga * 0.917, "kg")
 
+    # --- cobertura, esquadrias e piscina ---------------------------------
+    from cobertura import medir_cobertura
+    from cobertura import receita as receita_cobertura
+    from esquadrias import janela as esq_janela
+    from esquadrias import medir_aberturas
+    from esquadrias import porta as esq_porta
+    from piscina import receita as receita_piscina
+
+    cob = medir_cobertura(ifc)
+    if cob["area_m2"] > 0:
+        try:
+            rc = receita_cobertura(cob["area_m2"], telha=telha, aguas=aguas,
+                                   vao_tesoura_m=vao_tesoura_m)
+            for etapa, codigo, desc, qtd, un in rc["linhas"]:
+                linha_cod(etapa, codigo, desc, qtd, un)
+            pendentes.extend(rc["avisos"])
+        except ValueError as e:
+            pendentes.append(f"COBERTURA NAO ORCADA: {e}")
+    elif cob["elementos"]:
+        pendentes.append(
+            f"{cob['elementos']} elemento(s) de telhado no modelo sem area "
+            f"medivel: cobertura NAO orcada")
+
+    ab = medir_aberturas(ifc)
+    if ab["portas"]:
+        largura = None
+        if ab["larguras_cm"]:
+            ordenadas = sorted(ab["larguras_cm"])
+            largura = ordenadas[len(ordenadas) // 2]      # mediana, em cm
+        try:
+            rp = esq_porta(ab["portas"], largura_cm=largura)
+            for etapa, codigo, desc, qtd, un in rp["linhas"]:
+                linha_cod(etapa, codigo, desc, qtd, un)
+            pendentes.extend(rp["avisos"])
+        except ValueError as e:
+            pendentes.append(f"PORTAS NAO ORCADAS: {e}")
+    if ab["janelas_m2"] > 0:
+        try:
+            rj = esq_janela(ab["janelas_m2"])
+            for etapa, codigo, desc, qtd, un in rj["linhas"]:
+                linha_cod(etapa, codigo, desc, qtd, un)
+            pendentes.extend(rj["avisos"])
+        except ValueError as e:
+            pendentes.append(f"JANELAS NAO ORCADAS: {e}")
+    elif ab.get("janelas_sem_medida"):
+        pendentes.append(
+            f"{ab['janelas_sem_medida']} janela(s) sem medida de geometria: "
+            f"nao orcadas")
+
+    if piscina_m2:
+        try:
+            rpi = receita_piscina(piscina_m2,
+                                  profundidade_m=piscina_profundidade_m)
+            for etapa, codigo, desc, qtd, un in rpi["linhas"]:
+                linha_cod(etapa, codigo, desc, qtd, un)
+            pendentes.extend(rpi["avisos"])
+        except ValueError as e:
+            pendentes.append(f"PISCINA NAO ORCADA: {e}")
+
     if not itens:
         # orçamento de zero reais não é orçamento: é falha de leitura disfarçada
         raise SemQuantitativo(
@@ -265,6 +328,18 @@ if __name__ == "__main__":
     ap.add_argument("--edificacao", default="unifamiliar",
                     choices=["unifamiliar", "multifamiliar"],
                     help="define a composicao de parede de concreto")
+    ap.add_argument("--telha", default=None,
+                    help="ceramica_portuguesa | ceramica_colonial | concreto | "
+                         "fibrocimento | fibrocimento_curto | aco | "
+                         "termoacustica | estrutural_fibrocimento")
+    ap.add_argument("--aguas", type=int, default=2,
+                    help="numero de aguas do telhado (2 ou mais)")
+    ap.add_argument("--vao-tesoura", type=float, default=None,
+                    dest="vao_tesoura", help="vao da tesoura de madeira, em m")
+    ap.add_argument("--piscina", type=float, default=None,
+                    help="area do espelho d'agua da piscina, em m2")
+    ap.add_argument("--piscina-profundidade", type=float, default=1.4,
+                    dest="piscina_prof", help="profundidade media, em m")
     a = ap.parse_args()
     fj = json.loads(open(a.ficha, encoding="utf-8").read()) if a.ficha else None
 
@@ -289,7 +364,9 @@ if __name__ == "__main__":
 
     try:
         o = orcar(a.ifc, a.uf, Decimal(str(a.bdi)), fj, verbose=True,
-                  edificacao=a.edificacao)
+                  edificacao=a.edificacao, telha=a.telha, aguas=a.aguas,
+                  vao_tesoura_m=a.vao_tesoura, piscina_m2=a.piscina,
+                  piscina_profundidade_m=a.piscina_prof)
     except SemQuantitativo as e:
         print(f"\nNAO ORCADO: {e}")
         sys.exit(2)

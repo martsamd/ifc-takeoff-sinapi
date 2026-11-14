@@ -81,11 +81,14 @@ class TestPricing(unittest.TestCase):
         # composição: a divisória de 9 cm era orçada com a composição de bloco
         # de 14 cm (103346) e agora usa a de 9 cm (103322).
         # Diferença: 16,80 m² × (97,05 − 67,43) = R$ 497,62 em SP.
-        self.assertAlmostEqual(sp_cost, 41681.91, places=2)
-        self.assertAlmostEqual(rj_cost, 46735.90, places=2)
+        # Depois subiram com esquadrias (portas e janelas passaram a ser
+        # precificadas): SP 41.681,91 + 1.074,37 (1 kit de porta 91333,
+        # frisada popular 80x210) = 42.756,28.
+        self.assertAlmostEqual(sp_cost, 42756.28, places=2)
+        self.assertAlmostEqual(rj_cost, 47847.54, places=2)
         # SINAPI RJ is ~12% above SP for the same model: a single national price
         # would be wrong in both states.
-        self.assertAlmostEqual(rj_cost / sp_cost, 1.1213, places=3)
+        self.assertAlmostEqual(rj_cost / sp_cost, 1.1191, places=3)
 
     def test_wall_thickness_selects_its_own_composition(self):
         # O motor antigo usava 103346 (bloco 14 cm) para toda parede, porque a
@@ -141,7 +144,10 @@ class TestIFC2X3(unittest.TestCase):
         # de ser deduzidos por inteiro — deduz-se só a interseção com a parede
         # (2,6 m² dos 14,0). 11,4 m² a mais de parede × 0,20 m = 2,28 m³:
         # concreto 1.582,71 + fôrma 140,90 + aço 366,86 = 2.090,47 ≈ o delta.
-        self.assertAlmostEqual(direto, 79869.35, places=2)
+        # 79.869,35 -> 105.153,21 quando portas e janelas passaram a ser
+        # precificadas: 12 kits de porta 91333 (12 x 1.074,37 = 12.892,44) e
+        # 33,80 m² de janela 94570 (33,80 x 366,61 = 12.391,42). Soma exata.
+        self.assertAlmostEqual(direto, 105153.21, places=2)
         self.assertIn("Concretagem de parede", out.stdout)
 
     @unittest.skipUnless(VIVIENDA.exists(), "VIVIENDA.ifc ausente no clone")
@@ -549,6 +555,108 @@ class TestSobreposicaoDoVao(unittest.TestCase):
     def test_sem_retangulo_da_parede_devolve_none(self):
         from geometria import sobreposicao_vao
         self.assertIsNone(sobreposicao_vao(self._caixa(0, 1, 0, 1, 0, 1), {}))
+
+
+class TestCobertura(unittest.TestCase):
+    """Telhado no SINAPI são DUAS composições: telha e madeiramento.
+
+    Orçar só a telha subestima o telhado; a trama de madeira é item separado.
+    """
+
+    def test_ceramica_tem_trama_completa_e_telhamento(self):
+        import cobertura
+        r = cobertura.receita(100.0, telha="ceramica_portuguesa", aguas=2)
+        codigos = [l[1] for l in r["linhas"]]
+        self.assertIn("92539", codigos)     # ripas + caibros + terças
+        self.assertIn("94195", codigos)     # telha cerâmica portuguesa
+
+    def test_mais_de_duas_aguas_troca_as_duas_composicoes(self):
+        import cobertura
+        codigos = [l[1] for l in cobertura.receita(100.0, aguas=4)["linhas"]]
+        self.assertIn("92540", codigos)
+        self.assertIn("94198", codigos)
+
+    def test_fibrocimento_usa_trama_de_tercas_apenas(self):
+        import cobertura
+        codigos = [l[1] for l in cobertura.receita(100.0,
+                                                   telha="fibrocimento")["linhas"]]
+        self.assertIn("92543", codigos)     # só terças
+        self.assertIn("94210", codigos)
+
+    def test_telha_sem_composicao_recusa(self):
+        # PVC, vidro e policarbonato existem no grupo mas não responderam preço
+        import cobertura
+        with self.assertRaises(ValueError):
+            cobertura.receita(100.0, telha="pvc")
+
+    def test_concreto_so_tem_composicao_para_mais_de_duas_aguas(self):
+        import cobertura
+        with self.assertRaises(ValueError):
+            cobertura.receita(100.0, telha="concreto", aguas=2)
+
+    def test_presuncao_de_telha_e_declarada(self):
+        import cobertura
+        avisos = cobertura.receita(100.0)["avisos"]
+        self.assertTrue(any("PRESUNCAO" in a for a in avisos), avisos)
+        self.assertTrue(any("inclinação" in a for a in avisos), avisos)
+
+
+class TestEsquadrias(unittest.TestCase):
+    """Porta é kit por UNIDADE; janela é por M². Trocar as duas erra a ordem."""
+
+    def test_porta_e_kit_por_unidade(self):
+        import esquadrias
+        linha = esquadrias.porta(3)["linhas"][0]
+        self.assertEqual(linha[4], "un")
+        self.assertEqual(linha[3], 3)
+        self.assertEqual(linha[1], "91333")     # frisada popular 80x210
+
+    def test_porta_estreita_usa_kit_de_70(self):
+        import esquadrias
+        self.assertEqual(esquadrias.porta(1, largura_cm=70)["linhas"][0][1],
+                         "91331")
+
+    def test_porta_sem_kit_verificado_recusa(self):
+        import esquadrias
+        with self.assertRaises(ValueError):
+            esquadrias.porta(1, tipo="pivotante")
+
+    def test_janela_e_por_metro_quadrado(self):
+        import esquadrias
+        linha = esquadrias.janela(10.0)["linhas"][0]
+        self.assertEqual(linha[4], "m2")
+        self.assertEqual(linha[1], "94570")
+        self.assertAlmostEqual(linha[3], 10.0, places=2)
+
+    def test_janela_sem_composicao_recusa(self):
+        import esquadrias
+        with self.assertRaises(ValueError):
+            esquadrias.janela(10.0, tipo="guilhotina")
+
+
+class TestPiscina(unittest.TestCase):
+    """O SINAPI não tem composição de piscina: monta-se de partes."""
+
+    def test_receita_tem_lastro_projetado_e_pastilha(self):
+        import piscina
+        codigos = [l[1] for l in piscina.receita(30.0)["linhas"]]
+        self.assertEqual(codigos, ["95241", "91086", "87244"])
+
+    def test_paredes_presumidas_por_perimetro_quadrado(self):
+        import piscina
+        r = piscina.receita(25.0, profundidade_m=1.5)
+        self.assertAlmostEqual(r["paredes_m2"], 30.0, places=1)   # 4x5x1,5
+
+    def test_pendencia_diz_o_que_nao_entrou(self):
+        import piscina
+        avisos = " ".join(piscina.receita(30.0)["avisos"])
+        self.assertIn("impermeabilizacao", avisos)
+        self.assertIn("escavacao", avisos)
+
+    def test_projetado_sem_composicao_recusa(self):
+        import piscina
+        with self.assertRaises(ValueError):
+            piscina.receita(30.0, projetado_cm=15)
 
 
 if __name__ == "__main__":
