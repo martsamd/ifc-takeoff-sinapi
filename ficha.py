@@ -25,7 +25,7 @@ from pathlib import Path
 import ifcopenshell
 import numpy as _np
 
-from unidades import escala_do_ifc
+from unidades import escala_do_ifc, metros_para_cm
 
 import alvenaria
 
@@ -258,7 +258,7 @@ def detectar(caminho_ifc: str) -> list[Grupo]:
             # sem camada de material declarada: a espessura está na geometria.
             # Antes ficava "indefinida" em 14 paredes cuja medida o motor já
             # tinha na mão — e espessura indefinida muda o bloco e o preço.
-            esp = round(med["espessura"] * 100, 1)
+            esp = metros_para_cm(med["espessura"])
             origem_esp = "geometria"
         area = _area_da_parede(w, escala, med)
         if not tipo:

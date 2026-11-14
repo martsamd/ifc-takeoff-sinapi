@@ -9,7 +9,7 @@ Most takeoff scripts answer "how many m² of wall?". The expensive mistake in co
 Read, IFC → priced budget, no Revit licence required:
 
 - **IFC** from Revit, ArchiCAD or Tekla (plain text, `pip install ifcopenshell`)
-- **Gate** — 15 checks, exit code `2` means *do not price this file*
+- **Gate** — 17 checks, exit code `2` means *do not price this file*
 - **Quantities** — measured from the model, declared `IfcQuantity` preferred when it exists
 - **Unit prices** — SINAPI per state (27 UFs), cached and dated
 - **Budget** — direct cost + BDI, one line per wall type, pendencies printed outside the total
@@ -37,6 +37,15 @@ The same fix exposed a geometry bug underneath: the wall was measured from its `
 representation, a two-point curve with zero area, and the shape object was discarded before its
 vertices were read — so the measured wall came out at 0.0 m². It now reads `Body` / `Facetation`
 and keeps the shape alive while reading.
+
+A fifth defect was not a wrong number — it was a green verdict on **half a file**. `ifcopenshell`
+does not raise on a truncated IFC: the parser stops where the text ends and returns a smaller model,
+which for a gate is indistinguishable from a simpler building. `casa_vaos.ifc` cut at 6,182 of
+12,364 bytes came out with 4 walls, 0 doors, 0 openings, **0 BLOCK** and **R$ 19,900.94** — against
+R$ 43,573.23 for the whole file. The gate now reads the `END-ISO-10303-21` terminator before
+measuring anything: a file that does not end in it is refused as `ARQUIVO_INCOMPLETO`, an unreadable
+one as `ARQUIVO_ILEGIVEL`, and a missing file no longer prints a traceback. All 41 models of the
+external corpus end with the terminator, so the check costs nothing and produces no false positive.
 
 An estimate is a claim made under incomplete information, and the pendencies are the boundary of
 that claim. `docs/portfolio/00_pendencies_and_estimate_class.md` makes that case in writing —
@@ -76,7 +85,7 @@ python conferencia.py casa_completa.ifc      # exit 2: openings not linked
 python analitico.py casa_tipos.ifc --uf SP --bdi 25
 python execucao.py casa_tipos.ifc            # blocks, courses, lintels, per-block plan
 
-# 3. tests (33 cases, ~14 s, no network needed)
+# 3. tests (72 cases, ~21 s, no network needed)
 python -m unittest discover -s tests -v
 
 # 4. web service: upload IFC, get a priced PDF (the gate runs before the price)
@@ -87,7 +96,7 @@ python servico/app.py            # http://127.0.0.1:8000
 
 | module | responsibility |
 |---|---|
-| `conferencia.py` | the gate: 15 checks with `BLOCK` / `ALERT` / `OK` and an exit code |
+| `conferencia.py` | the gate: 17 checks with `BLOCK` / `ALERT` / `OK` and an exit code |
 | `unidades.py`, `geometria.py` | file units decided by measurement; walls measured on their own axis (SVD), never on the bounding box |
 | `extrator.py`, `estrutura_geom.py` | quantities; concrete by closed-mesh divergence with welded vertices and dedupe by volume + centroid |
 | `alvenaria.py` | wall decomposition: block, mortar, grout, lintel channel, steel, plaster |

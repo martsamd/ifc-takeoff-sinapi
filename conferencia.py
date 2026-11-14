@@ -23,6 +23,7 @@ Uso:
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections import defaultdict
 
@@ -36,6 +37,23 @@ ESTRUTURA = ("IfcSlab", "IfcBeam", "IfcColumn")
 FINOS_CM = 5.0          # parede mais fina que isso é acabamento
 AREA_MIN_RATIO = 0.30   # m2 de parede por m2 de piso: menos que isso é suspeito
 AREA_MAX_RATIO = 8.00
+
+# Espessura declarada no NOME do tipo, em mm: "Foundation - Concrete (417mm)",
+# "CL_28_kalkzandsteen_300mm", "Spouwmuur_270mm_100_70_100". Regras que
+# vieram de nomes reais:
+#   - o número não pode vir depois de ponto ou vírgula: "12,5mm" e "12.5mm" são
+#     acabamento, não parede;
+#   - não pode terminar em letra: "(92mm Stud)" é o montante, não a parede.
+ESPESSURA_NO_NOME = re.compile(r"(?<![.,\d])(\d{2,4})\s*mm(?!\s*[a-z])", re.I)
+
+
+def espessura_declarada_no_nome(*nomes: str | None) -> int | None:
+    """mm escritos no nome do tipo, ou None. Não é fonte de medida — é conferência."""
+    for nome in nomes:
+        achado = ESPESSURA_NO_NOME.search(nome or "")
+        if achado:
+            return int(achado.group(1))
+    return None
 
 
 def _achado(nivel: str, codigo: str, achado: str, porque: str, acao: str) -> dict:
@@ -96,10 +114,80 @@ def _tipos(m, *nomes) -> list:
     return achados
 
 
+TERMINADOR = "END-ISO-10303-21"
+
+
+def _integridade(caminho: str) -> tuple[bool, str]:
+    """O arquivo termina como um IFC tem que terminar?
+
+    O ifcopenshell aceita arquivo truncado sem reclamar: o parser para onde o
+    texto acaba e devolve um modelo menor. Para o gate isso fica
+    indistinguivel de um edificio mais simples, e a truncagem desaparece.
+
+    Medido em `casa_vaos.ifc` cortado na metade (6.182 de 12.364 bytes):
+    4 paredes, 0 portas, 0 vaos, 0 BLOQUEIA, R$ 19.900,94 — contra
+    R$ 43.573,23 do arquivo inteiro. O terminador ISO-10303-21 e o unico
+    sinal barato de que o arquivo chegou completo.
+    """
+    try:
+        with open(caminho, "rb") as f:
+            f.seek(0, 2)
+            total = f.tell()
+            if total == 0:
+                return False, "arquivo vazio (0 byte)"
+            f.seek(max(0, total - 8192))
+            rabo = f.read().decode("latin-1", "replace")
+    except FileNotFoundError:
+        return False, f"arquivo nao encontrado: {caminho}"
+    except OSError as e:
+        return False, f"nao foi possivel ler o arquivo: {type(e).__name__}: {e}"
+    if TERMINADOR not in rabo:
+        return False, (f"o arquivo nao termina em '{TERMINADOR};' — "
+                       f"chegou truncado ou corrompido")
+    return True, ""
+
+
+def _recusa_arquivo(caminho: str, codigo: str, achado: str,
+                    porque: str, acao: str) -> dict:
+    """Resultado de gate para arquivo que nem entra na medicao."""
+    return {
+        "arquivo": caminho,
+        "contagem": {"paredes": 0, "lajes": 0, "pilares": 0, "vigas": 0,
+                     "portas": 0, "janelas": 0, "vaos": 0, "niveis": 0,
+                     "IfcElementQuantity": 0},
+        "bloqueia": 1, "alerta": 0,
+        "achados": [_achado(BLOQUEIA, codigo, achado, porque, acao)],
+    }
+
+
 def conferir(caminho: str) -> dict:
     global _ESCALA_GEOM
     from unidades import escala_do_ifc
-    m = ifcopenshell.open(caminho)
+
+    # -1. o arquivo existe, chegou inteiro e abre? -------------------------
+    # Antes de medir qualquer coisa: um arquivo cortado produz menos
+    # elementos, e menos elementos e exatamente o que um edificio mais
+    # simples tambem produz. Sem esta trava o gate aprova os dois.
+    integro, motivo = _integridade(caminho)
+    if not integro:
+        return _recusa_arquivo(
+            caminho, "ARQUIVO_INCOMPLETO", motivo,
+            "um IFC cortado no meio e lido pelo ifcopenshell sem erro — o "
+            "parser para onde o texto acaba e devolve um modelo menor. O gate "
+            "passa a ver um edificio mais simples, nao um arquivo quebrado, e "
+            "aprova. Metade de casa_vaos.ifc dava 0 BLOQUEIA, 0 portas, "
+            "0 vaos e R$ 19.900,94 contra R$ 43.573,23 do arquivo inteiro.",
+            "baixar ou copiar o arquivo de novo e conferir se o export "
+            "terminou (o arquivo tem que terminar em END-ISO-10303-21;)")
+    try:
+        m = ifcopenshell.open(caminho)
+    except Exception as e:                                  # noqa: BLE001
+        return _recusa_arquivo(
+            caminho, "ARQUIVO_ILEGIVEL", f"{type(e).__name__}: {e}",
+            "o arquivo nao abre como IFC. Qualquer numero tirado dele seria "
+            "inventado, e o gate nao consegue dizer o que falta dentro de um "
+            "arquivo que ele nao consegue ler.",
+            "refazer o export e conferir o schema declarado no cabecalho")
     _ESCALA_GEOM = escala_do_ifc(m)[0]
     _cache_med.clear()
     achados: list[dict] = []
@@ -163,6 +251,30 @@ def conferir(caminho: str) -> dict:
             "pela geometria, o que funciona, mas nao e o que o autor declarou "
             "no modelo.",
             "aceitar a medicao do motor e dizer isso no relatorio"))
+
+    # 1b. parede sem corpo e sem quantidade: não há o que medir -------------
+    # Medido no corpus novo (11 modelos YTONG): 30 paredes, todas com
+    # representação APENAS "Axis" — uma curva de 2 pontos, sem área — e nenhuma
+    # IfcQuantity. O gate dizia "pode orçar" e o orçamento respondia "não tem
+    # quantitativo aproveitável". Gate verde com preço impossível é a mesma
+    # falha que ele existe para impedir, na direção contrária.
+    if paredes:
+        sem_corpo = 0
+        for p in paredes:
+            rep = getattr(p, "Representation", None)
+            ids = {r.RepresentationIdentifier for r in rep.Representations} if rep else set()
+            if not ({"Body", "Facetation"} & ids):
+                sem_corpo += 1
+        if sem_corpo == len(paredes) and qtd_qto == 0:
+            achados.append(_achado(
+                BLOQUEIA, "PAREDE_SEM_GEOMETRIA",
+                f"{sem_corpo} de {len(paredes)} paredes sem representação de "
+                f"corpo (só Axis) e nenhuma IfcQuantity no arquivo",
+                "a representacao 'Axis' e uma curva de dois pontos: nao tem "
+                "area. Sem Body e sem quantidade declarada nao existe medida "
+                "possivel — o orcamento sairia R$ 0,00 ou seria inventado.",
+                "reexportar o modelo com a representacao de corpo (Body) "
+                "ligada, ou com os quantitativos (IfcElementQuantity)"))
 
     # 2. estrutura presente e nenhum volume --------------------------------
     est = lajes + pilares + vigas
@@ -286,6 +398,39 @@ def conferir(caminho: str) -> dict:
             "mais de 40% do modelo e revestimento modelado como parede. Orcar "
             "isso como alvenaria vende reboco como parede.",
             "revisar o que e parede e o que e camada antes de orcar"))
+
+    # 5b. espessura escrita no nome do tipo contra a espessura medida ------
+    # O nome do tipo é texto livre: "(417mm)" não entra em conta nenhuma. Mas
+    # quando ele diverge da geometria, uma das duas está errada — e a família
+    # copiada de outro projeto é o caso comum. Medido no Duplex: nome 417 mm,
+    # geometria 417,0 mm, delta 0,0 mm (concordam).
+    divergentes = []
+    for p in paredes:
+        nomes = [getattr(p, "ObjectType", "") or ""]
+        for rel in getattr(p, "IsTypedBy", []) or []:
+            tipo = getattr(rel, "RelatingType", None)
+            if tipo is not None:
+                nomes.append(getattr(tipo, "Name", "") or "")
+        declarado = espessura_declarada_no_nome(*nomes)
+        if not declarado:
+            continue
+        esp = _espessura(p)                       # metros
+        if not esp:
+            continue
+        medido = esp * 1000.0                     # mm
+        if abs(medido - declarado) > max(2.0, 0.05 * declarado):
+            divergentes.append((getattr(p, "Name", "?") or "?", declarado, medido))
+    if divergentes:
+        nome_p, declarado, medido = divergentes[0]
+        achados.append(_achado(
+            ALERTA, "ESPESSURA_DIVERGE_DO_NOME",
+            f"{len(divergentes)} parede(s) com a espessura do nome do tipo "
+            f"diferente da medida (ex.: {nome_p!r} diz {declarado} mm, "
+            f"medido {medido:.0f} mm)",
+            "o nome do tipo veio de outra familia ou de outro projeto. A medida "
+            "sai da geometria; o nome e texto livre e nao entra em conta. Quem "
+            "le o nome, porem, fecha preco com a espessura errada.",
+            "confirmar no projeto qual das duas vale e corrigir o nome do tipo"))
 
     # 6. edificio de varios pavimentos sem laje ----------------------------
     if len(niveis) >= 3 and not lajes:

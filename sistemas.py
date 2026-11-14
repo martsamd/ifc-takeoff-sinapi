@@ -95,7 +95,17 @@ FUNCAO_PADROES: tuple[tuple[str, tuple[str, ...]], ...] = (
 # com o gate aprovando.
 # ---------------------------------------------------------------------------
 TOKENS_PAVIMENTO = {"pavement", "subgrade", "subgradebed", "core", "course",
-                    "road", "asphalt", "pavimento", "subleito", "leito"}
+                    "road", "asphalt", "pavimento", "subleito", "leito",
+                    # Medido no corpus: "bridge road - approach slab" e
+                    # "road river bridge - bridge deck" só eram pegos porque a
+                    # palavra "road" estava no nome. Sem ela — "bridge deck",
+                    # "approach slab" — a laje de ponte virava laje de edificio.
+                    "bridge", "approach", "abutment", "girder", "viaduct",
+                    "culvert", "railway"}
+# NÃO incluídos de propósito, por ambiguidade em edificação:
+#   "deck"  — deck de madeira de área de lazer é laje de edificação;
+#   "rail"  — guarda-corpo;
+#   "pier"  — marina, e "pier" de ponte é pilar.
 
 
 def classificar_laje(object_type: str = "", predefined_type: str = "",
@@ -116,36 +126,88 @@ def classificar_laje(object_type: str = "", predefined_type: str = "",
 # terceiro item: True quando o sistema é aproximação da composição SINAPI.
 # ---------------------------------------------------------------------------
 PADROES: tuple[tuple[str, tuple[str, ...], bool], ...] = (
+    # ARMADILHA CONHECIDA: a chave "metal - stud" abaixo NUNCA casa.
+    # `_norm` troca hífen por espaço, então "Metal - Stud Layer" vira
+    # "metal   stud layer" e não contém "metal - stud" (com hífen).
+    # Parece bug e é — mas consertar NÃO é neutro: `classificar` escolhe a
+    # camada MAIS ESPESSA que casa um padrão, e um montante de 7-9 cm é mais
+    # espesso que as placas de 1,25 cm. Habilitar a chave faria toda parede de
+    # drywall virar `steel_frame`, que está em SEM_COMPOSICAO — ou seja,
+    # recusaria orçamentos que hoje saem certos (Klassiqua: R$ 520.020,15).
+    # Antes de habilitar, rodar os 3 modelos Klassiqua e comparar.
     ("drywall", ("gypsum", "drywall", "gesso acartonado", "plasterboard",
-                 "metal - stud", "chapa de gesso", "montante"), False),
+                 "metal - stud", "chapa de gesso", "montante",
+                 # nomes reais do corpus novo: "Kipsplaat" (estoniano) e
+                 # "gipsplaat"/"Kipsplaat - veekindel" (holandes, à prova d'água)
+                 "kipsplaat", "gipsplaat"), False),
     ("steel_frame", ("light steel", "steel frame", "steel framing",
                      "perfil formado a frio", "cold formed"), False),
     ("wood_frame", ("wood frame", "wooden frame", "madeira estrutural"), False),
     ("celular", ("concreto celular", "cellular concrete", "bloco celular",
-                 "aac", "sical", "ytong"), False),
-    ("estrutural_concreto", ("bloco estrutural", "structural masonry"), False),
+                 "aac", "sical", "ytong",
+                 # estoniano: "kergplokk" = bloco leve (AAC)
+                 "kergplokk"), False),
+    ("estrutural_concreto", ("bloco estrutural", "structural masonry",
+                             # nomes reais que ficavam de fora: o nome natural
+                             # insere "de concreto" no meio e não casa a chave
+                             # curta, caindo em bloco_concreto (vedação). Medido:
+                             # "Bloco de Concreto Estrutural" -> bloco_concreto,
+                             # R$ 141,46/m² no lugar de R$ 165,63/m² (-14,6%).
+                             "bloco de concreto estrutural",
+                             "bloco estrutural de concreto",
+                             "structural concrete block"), False),
     # Parede de concreto moldada in loco: composição COMPOSTA (concretagem em m3
     # + fôrma em m2 + armação em kg), ver concreto.py. Antes de bloco_concreto
     # para "Concrete - Cast In Situ" não cair como bloco.
     ("concreto_moldado", ("cast in situ", "concrete - cast", "concreto moldado",
-                          "concrete wall", "parede de concreto", "concrete cast"), False),
+                          "concrete wall", "parede de concreto", "concrete cast",
+                          # vocabulário controlado de biblioteca IFC4: o nome mais
+                          # explícito possível ("concrete_reinforced_in-situ")
+                          # caía em desconhecido porque a chave era "cast in situ"
+                          # e a string normalizada é "concrete reinforced in situ".
+                          "in situ"), False),
     ("bloco_concreto", ("concrete block", "bloco de concreto", "bloco vazado",
                         "masonry - concrete", "betonblock"), False),
     # bloco de concreto leve (Leichtbeton) e silicato de cálcio (Kalksandstein):
     # execução em bloco, mas não são o bloco vazado de concreto do SINAPI —
     # orça pela composição equivalente e DECLARA a aproximação.
     ("bloco_concreto", ("leichtbeton", "kalksandstein", "calcium silicate",
-                        "silicato de cálcio", "silicate"), True),
+                        "silicato de cálcio", "silicate",
+                        # "sand-lime" é o nome inglês do Kalksandstein/silicato:
+                        # aparecia como "stone_sand-lime" na amostra e caía em
+                        # desconhecido.
+                        "sand lime",
+                        # holandês: "kalkzandsteen" (o mesmo silicato de cálcio).
+                        # "Silka" é a marca: "Silka Kalkzandsteen CS20".
+                        "kalkzandsteen", "silka"), True),
     ("ceramico", ("ceramic", "cerâmico", "bloco ceramico", "tijolo", "brick"), False),
 )
 
 # Nome do tipo de parede (IfcWallType/ObjectType) como fallback quando o
 # elemento não declara material — comum em ArchiCAD e em modelo sem Qto.
 FALLBACK_TIPO: tuple[tuple[str, tuple[str, ...], bool], ...] = (
-    ("drywall", ("drywall", "gesso", "gypsum", "plaster"), True),
+    ("drywall", ("drywall", "gesso", "gypsum", "plaster",
+                 "kipsplaat", "gipsplaat"), True),
+    # Ordem importa: bloco tem que ser testado ANTES de "concrete"/"beton",
+    # senão "Concrete Block" viraria parede de concreto.
     ("bloco_concreto", ("calciumsilicate", "calcium silicate", "silicato",
-                        "concrete", "beton", "leichtbeton", "kalksandstein"), True),
-    ("ceramico", ("ceramic", "cerâmico", "brick", "tijolo", "masonry"), True),
+                        "concrete block", "bloco de concreto", "betonblock",
+                        "leichtbeton", "kalksandstein",
+                        # holandês: "kalkzandsteen"; "Silka" é a marca
+                        "kalkzandsteen", "silka",
+                        # CMU = Concrete Masonry Unit: bloco de concreto, sigla
+                        # padrão em projeto americano. Aparecia como
+                        # "Basic Wall:Party Wall - CMU Residential Unit" e caía
+                        # em desconhecido.
+                        "cmu"), True),
+    # "concrete"/"beton" sozinhos NÃO são bloco. Medido no corpus novo:
+    # "CL_28_beton_214mm_(C20/25)" saía como bloco de 19 cm (R$ 139,94/m²)
+    # sendo parede de concreto (R$ 172,42/m²) — 18,8% abaixo.
+    ("concreto_moldado", ("concrete", "beton", "raudbetoon", "in situ"), False),
+    ("ceramico", ("ceramic", "cerâmico", "brick", "tijolo", "masonry",
+                  # holandês: "metselwerk" / "Schoonmetselwerk" = alvenaria de
+                  # tijolo à vista
+                  "metselwerk"), True),
 )
 
 

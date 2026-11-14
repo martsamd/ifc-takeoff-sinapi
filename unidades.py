@@ -136,3 +136,19 @@ def unidades_do_ifc(modelo) -> dict:
 
 def metros(valor: float, escala: float) -> float:
     return valor * escala
+
+
+# ---------------------------------------------------------------------------
+# A única junta onde um fator 100 pode entrar sem ninguém ver: a geometria do
+# IFC está SEMPRE em metros (geometria.retangulo_da_parede documenta isso), e o
+# orçamento trabalha em centímetros, porque a tabela SINAPI de bloco é em cm.
+# Quem converte é esta função, e só ela. A espessura escrita no nome do tipo
+# ("(417mm)") não entra em conta nenhuma: é texto de conferência.
+# ---------------------------------------------------------------------------
+def metros_para_cm(valor_m: float) -> float:
+    return round(valor_m * 100.0, 1)
+
+
+def mm_para_cm(valor_mm: float) -> float:
+    """LayerThickness do IFC vem em milímetros."""
+    return round(valor_mm / 10.0, 1)

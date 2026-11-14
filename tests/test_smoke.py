@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -657,6 +658,262 @@ class TestPiscina(unittest.TestCase):
         import piscina
         with self.assertRaises(ValueError):
             piscina.receita(30.0, projetado_cm=15)
+
+
+class TestArquivoIncompleto(unittest.TestCase):
+    """Arquivo que nao chegou inteiro nao pode virar orcamento com veredito verde.
+
+    Antes desta trava, metade de `casa_vaos.ifc` dava 4 paredes, 0 portas,
+    0 vaos, **0 BLOQUEIA** e R$ 19.900,94 — contra R$ 43.573,23 do arquivo
+    inteiro. O ifcopenshell nao levanta nada ao abrir um IFC truncado: o parser
+    para onde o texto acaba e devolve um modelo menor, que e indistinguivel de
+    um edificio mais simples. O terminador ISO-10303-21 e o unico sinal.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def _escrever(self, nome: str, dados: bytes) -> str:
+        destino = Path(self.dir.name) / nome
+        destino.write_bytes(dados)
+        return str(destino)
+
+    def _metade_de_casa_vaos(self) -> str:
+        inteiro = (ROOT / "casa_vaos.ifc").read_bytes()
+        return self._escrever("meio.ifc", inteiro[: len(inteiro) // 2])
+
+    def test_metade_do_arquivo_e_bloqueada(self):
+        out = run("conferencia.py", self._metade_de_casa_vaos())
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("ARQUIVO_INCOMPLETO", out.stdout)
+        self.assertNotIn("Traceback", out.stderr)
+
+    def test_arquivo_vazio_e_bloqueado(self):
+        out = run("conferencia.py", self._escrever("vazio.ifc", b""))
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("ARQUIVO_INCOMPLETO", out.stdout)
+
+    def test_arquivo_inexistente_nao_vira_traceback(self):
+        alvo = str(Path(self.dir.name) / "nao_existe.ifc")
+        out = run("conferencia.py", alvo)
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("ARQUIVO_INCOMPLETO", out.stdout)
+        self.assertNotIn("Traceback", out.stderr)
+
+    def test_arquivo_integro_continua_passando(self):
+        # guarda contra falso positivo: a trava nao pode barrar arquivo bom
+        out = run("conferencia.py", "casa_vaos.ifc")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotIn("ARQUIVO_INCOMPLETO", out.stdout)
+
+    def test_orcamento_nao_precifica_arquivo_truncado(self):
+        out = run("analitico.py", self._metade_de_casa_vaos())
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertNotIn("custo direto", out.stdout)
+
+
+class TestVocabularioDeMaterial(unittest.TestCase):
+    """O sistema construtivo nao tem codigo no IFC — esta no nome do material.
+
+    `IfcWall.PredefinedType` existe como enum de FUNCAO (SOLIDWALL, PARTITIONING,
+    SHEAR, RETAININGWALL), nao de sistema: nao ha CAST_CONCRETE nem MASONRY. Nos
+    41 modelos do corpus externo, 0 de 492 paredes tem o atributo preenchido —
+    423 com `None` e 69 em IFC2X3, onde o atributo nem existe no schema.
+
+    O que existe de verdade e o vocabulario da biblioteca do exportador, com
+    estrutura familia_atributo: `concrete_reinforced_in-situ` contra
+    `concrete_reinforced_prefab`. Isso e legivel, e nao e adivinhacao.
+    """
+
+    def classificar(self, nome: str) -> tuple[str, bool]:
+        import sistemas
+        sistema, _nome, aprox = sistemas.classificar([(nome, 20.0)])
+        return sistema, aprox
+
+    def test_concrete_reinforced_in_situ_vira_concreto_moldado(self):
+        # o nome mais explicito possivel caia em 'desconhecido': a chave era
+        # "cast in situ" e a string normalizada e "concrete reinforced in situ"
+        self.assertEqual(self.classificar("concrete_reinforced_in-situ")[0],
+                         "concreto_moldado")
+
+    def test_pre_moldado_continua_recusando(self):
+        # pre-moldado nao tem composicao SINAPI — recusar e a resposta certa
+        self.assertEqual(self.classificar("concrete_reinforced_prefab")[0],
+                         "desconhecido")
+
+    def test_sand_lime_vira_bloco_declarando_aproximacao(self):
+        # "sand-lime" e o nome ingles do silicato de calcio (Kalksandstein)
+        sistema, aprox = self.classificar("stone_sand-lime")
+        self.assertEqual(sistema, "bloco_concreto")
+        self.assertTrue(aprox)
+
+    def test_bloco_de_concreto_estrutural_nao_vira_vedacao(self):
+        # o nome natural insere "de concreto" no meio da chave curta "bloco
+        # estrutural": caia em bloco_concreto, -14,6% no preco
+        self.assertEqual(self.classificar("Bloco de Concreto Estrutural")[0],
+                         "estrutural_concreto")
+
+    def test_bloco_de_vedacao_continua_vedacao(self):
+        self.assertEqual(self.classificar("Bloco de Concreto 14x19x29")[0],
+                         "bloco_concreto")
+
+    def test_concreto_sozinho_continua_recusando(self):
+        # token que nao determina o sistema continua sem preco. E a decisao do
+        # D4, e continua valendo: recusar, nao assumir.
+        for nome in ("Concreto", "Concreto Armado", "Concreto Usinado"):
+            self.assertEqual(self.classificar(nome)[0], "desconhecido", nome)
+
+
+class TestInfraestrutura(unittest.TestCase):
+    """Ponte e rodovia nao sao edificacao — e o sinal pode estar so no nome."""
+
+    def test_laje_de_ponte_sem_a_palavra_road(self):
+        # Nos dois modelos do corpus a deteccao so funcionava porque a palavra
+        # "road" estava no nome ("bridge road - approach slab"). Sem ela, a
+        # laje de ponte virava laje de edificio e recebia concreto, forma e aco.
+        import sistemas
+        for nome in ("bridge deck", "approach slab", "Bridge Deck",
+                     "viaduct girder", "railway abutment"):
+            self.assertEqual(sistemas.classificar_laje("", "", nome),
+                             "pavimento", nome)
+
+    def test_laje_de_edificacao_nao_vira_pavimento(self):
+        # guarda contra falso positivo, inclusive para "deck", que ficou fora
+        # da lista de propósito: deck de madeira de area de lazer e laje
+        import sistemas
+        for nome in ("Laje de piso", "Floor:Finish Floor - Wood",
+                     "deck de madeira", "", "Roof:Standing Seam"):
+            self.assertEqual(sistemas.classificar_laje("", "", nome), "laje", nome)
+
+    def test_cmu_e_bloco_de_concreto(self):
+        # CMU = Concrete Masonry Unit: sigla padrao em projeto americano
+        import sistemas
+        sistema, aprox = sistemas.classificar_por_tipo(
+            "Basic Wall:Party Wall - CMU Residential Unit")
+        self.assertEqual(sistema, "bloco_concreto")
+        self.assertTrue(aprox)
+
+
+class TestEspessuraDoNome(unittest.TestCase):
+    """Espessura escrita no nome do tipo: texto, nunca medida — mas conferivel.
+
+    O IFC do Duplex declara LENGTHUNIT = METRE e a parede cujo tipo se chama
+    "Foundation - Concrete (417mm)" mede 0,417 m = 417,0 mm. Delta 0,0 mm.
+    """
+
+    def test_le_milimetros_do_nome(self):
+        import conferencia
+        for nome, esperado in (
+                ("Basic Wall:Foundation - Concrete (417mm)", 417),
+                ("Foundation - Concrete (435mm)", 435),
+                ("Slab (150 mm)", 150),
+                # formato holandes, sem parentese: Revit NL exporta assim
+                ("Basic Wall:CL_28_kalkzandsteen_300mm", 300),
+                ("Basic Wall:CL_22_hsb_95mm", 95),
+                ("Basic Wall:21_WA_Spouwmuur_Kalkzandsteen_270mm_100_70_100", 270),
+                ("Parede (12,5mm)", None),       # virgula decimal: nao casa
+                ("Basic Wall:42_WA_Tegelwerk_12.5mm", None)):  # ponto decimal
+            self.assertEqual(conferencia.espessura_declarada_no_nome(nome),
+                             esperado, nome)
+
+    def test_montante_nao_e_espessura_da_parede(self):
+        # o parentese tem que fechar logo depois de "mm": "(92mm Stud)" e o
+        # montante, nao a parede
+        import conferencia
+        for nome in ("Basic Wall:Interior - Partition (92mm Stud)",
+                     "Basic Wall:Interior - Furring (38 mm Stud)",
+                     "Basic Wall:Interior - Plumbing (152mm Stud)"):
+            self.assertIsNone(conferencia.espessura_declarada_no_nome(nome), nome)
+
+    def test_nome_sem_milimetros(self):
+        import conferencia
+        for nome in ("solidwall", "Alvenaria 14x19x29", "", None):
+            self.assertIsNone(conferencia.espessura_declarada_no_nome(nome), nome)
+
+    def test_invariante_metro_para_centimetro(self):
+        # a junta onde um fator 100 pode entrar sem ninguem ver: geometria em
+        # metros, LayerThickness em milimetros, orcamento em centimetros
+        from unidades import metros_para_cm, mm_para_cm
+        self.assertEqual(metros_para_cm(0.417), 41.7)
+        self.assertEqual(mm_para_cm(417), 41.7)
+        self.assertEqual(metros_para_cm(0.14), 14.0)
+
+    def test_espessura_bate_com_o_nome_no_modelo_real(self):
+        # Duplex vem do corpus de auditoria (fora do repo): roda onde existe
+        corpus = (ROOT.parent / "_auditoria_ifc" / "ifcs"
+                  / "IFC2X3__Duplex_A_20110907.ifc")
+        if not corpus.exists():
+            self.skipTest("corpus de auditoria ausente")
+        try:
+            import ifcopenshell
+        except ImportError:                                 # pragma: no cover
+            self.skipTest("ifcopenshell ausente")
+        import conferencia
+        from unidades import escala_do_ifc, metros_para_cm
+        m = ifcopenshell.open(str(corpus))
+        conferencia._ESCALA_GEOM = escala_do_ifc(m)[0]
+        conferencia._cache_esp.clear()
+        conferencia._cache_med.clear()
+        vistas = 0
+        for w in m.by_type("IfcWall"):
+            declarado = conferencia.espessura_declarada_no_nome(
+                getattr(w, "ObjectType", "") or "")
+            if not declarado:
+                continue
+            esp = conferencia._espessura(w)
+            self.assertIsNotNone(esp, getattr(w, "Name", "?"))
+            self.assertAlmostEqual(metros_para_cm(esp) * 10, declarado,
+                                   delta=0.5, msg=getattr(w, "Name", "?"))
+            vistas += 1
+        self.assertGreaterEqual(vistas, 4, "esperava as paredes (417mm)/(435mm)")
+
+    def _variante_com_nome(self, nome_tipo: str) -> str:
+        """casa_vaos.ifc com o ObjectType da parede frontal trocado."""
+        import tempfile
+        texto = (ROOT / "casa_vaos.ifc").read_text(encoding="utf-8")
+        alvo = "'Parede Frontal',$,$,"
+        self.assertIn(alvo, texto, "mudou o formato do IFCWALL do fixture")
+        texto = texto.replace(alvo, f"'Parede Frontal',$,'{nome_tipo}',", 1)
+        pasta = tempfile.mkdtemp()
+        destino = Path(pasta) / "variante.ifc"
+        destino.write_text(texto, encoding="utf-8")
+        return str(destino)
+
+    def test_gate_acusa_nome_que_contradiz_a_geometria(self):
+        # parede de 14 cm com "(250mm)" no nome: uma das duas esta errada
+        out = run("conferencia.py", self._variante_com_nome("Alvenaria (250mm)"))
+        self.assertIn("ESPESSURA_DIVERGE_DO_NOME", out.stdout, out.stdout)
+        self.assertIn("250 mm", out.stdout)
+
+    def test_gate_nao_acusa_quando_nome_e_geometria_concordam(self):
+        out = run("conferencia.py", self._variante_com_nome("Alvenaria (140mm)"))
+        self.assertNotIn("ESPESSURA_DIVERGE_DO_NOME", out.stdout, out.stdout)
+
+
+class TestParedeSemGeometria(unittest.TestCase):
+    """Gate verde com preco impossivel e falha do gate, na direcao contraria.
+
+    Medido nos 11 modelos YTONG do corpus novo: 30 paredes, todas com
+    representacao APENAS "Axis" (curva de 2 pontos, sem area) e nenhuma
+    IfcQuantity. O gate dizia "pode orcar" e o orcamento respondia "nao tem
+    quantitativo aproveitavel" — a mesma falha que o gate existe para impedir,
+    invertida.
+    """
+
+    def test_parede_so_axis_sem_qto_e_bloqueada(self):
+        alvo = (ROOT.parent / "_auditoria_ifc" / "ifcs_extra"
+                / "IFC2X3__YTONG-Kavel_01.ifc")
+        if not alvo.exists():
+            self.skipTest("corpus extra ausente")
+        out = run("conferencia.py", str(alvo))
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("PAREDE_SEM_GEOMETRIA", out.stdout)
+
+    def test_modelo_com_corpo_nao_e_afetado(self):
+        out = run("conferencia.py", "casa_vaos.ifc")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotIn("PAREDE_SEM_GEOMETRIA", out.stdout)
 
 
 if __name__ == "__main__":
