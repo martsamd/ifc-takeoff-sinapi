@@ -139,7 +139,11 @@ PADROES: tuple[tuple[str, tuple[str, ...], bool], ...] = (
                  "metal - stud", "chapa de gesso", "montante",
                  # nomes reais do corpus novo: "Kipsplaat" (estoniano) e
                  # "gipsplaat"/"Kipsplaat - veekindel" (holandes, à prova d'água)
-                 "kipsplaat", "gipsplaat"), False),
+                 "kipsplaat", "gipsplaat",
+                 # "placa de gesso" é o nome brasileiro; a chave existente era
+                 # só "chapa de gesso". Medido: "Placa de Gesso" caía em
+                 # desconhecido.
+                 "placa de gesso"), False),
     ("steel_frame", ("light steel", "steel frame", "steel framing",
                      "perfil formado a frio", "cold formed"), False),
     ("wood_frame", ("wood frame", "wooden frame", "madeira estrutural"), False),
@@ -156,6 +160,11 @@ PADROES: tuple[tuple[str, tuple[str, ...], bool], ...] = (
                              "bloco de concreto estrutural",
                              "bloco estrutural de concreto",
                              "structural concrete block"), False),
+    # "alvenaria estrutural" sem dizer o bloco: no Brasil é bloco de concreto
+    # na maioria dos casos, mas pode ser cerâmico — orça pela composição
+    # estrutural e DECLARA a aproximação, em vez de recusar um sistema que o
+    # projeto nomeia.
+    ("estrutural_concreto", ("alvenaria estrutural",), True),
     # Parede de concreto moldada in loco: composição COMPOSTA (concretagem em m3
     # + fôrma em m2 + armação em kg), ver concreto.py. Antes de bloco_concreto
     # para "Concrete - Cast In Situ" não cair como bloco.

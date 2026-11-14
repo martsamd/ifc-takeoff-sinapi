@@ -758,6 +758,23 @@ class TestVocabularioDeMaterial(unittest.TestCase):
         self.assertEqual(self.classificar("Bloco de Concreto 14x19x29")[0],
                          "bloco_concreto")
 
+    def test_alvenaria_estrutural_declara_aproximacao(self):
+        # "alvenaria estrutural" sem dizer qual bloco: orca pela composicao
+        # estrutural e DECLARA que e aproximacao, em vez de recusar
+        sistema, aprox = self.classificar("Alvenaria Estrutural")
+        self.assertEqual(sistema, "estrutural_concreto")
+        self.assertTrue(aprox)
+
+    def test_placa_de_gesso_vira_drywall(self):
+        # nome brasileiro; a chave existente era so "chapa de gesso"
+        self.assertEqual(self.classificar("Placa de Gesso")[0], "drywall")
+
+    def test_revestimento_nao_vira_parede(self):
+        # "Ceramica" e revestimento, nao alvenaria ceramica; e o gate nao pode
+        # transformar reboco em parede
+        for nome in ("Cerâmica", "Argamassa", "Reboco", "OSB", "Forro"):
+            self.assertEqual(self.classificar(nome)[0], "desconhecido", nome)
+
     def test_concreto_sozinho_continua_recusando(self):
         # token que nao determina o sistema continua sem preco. E a decisao do
         # D4, e continua valendo: recusar, nao assumir.
